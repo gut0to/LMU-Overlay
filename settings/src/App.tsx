@@ -1505,6 +1505,7 @@ function OverlayPreview(props: {
         <span><kbd>Corner</kbd> resize</span>
         <span><kbd>↑ ↓ ← →</kbd> nudge</span>
         <span><kbd>Shift</kbd> 10 px</span>
+        <span><kbd>Alt + arrows</kbd> resize</span>
         {props.config.layout.lock_all && <strong>Editing locked</strong>}
       </div>
       <div className="previewWrap">
@@ -1564,6 +1565,8 @@ function OverlayPreview(props: {
                 const step = event.shiftKey ? 10 : 1;
                 let dx = 0;
                 let dy = 0;
+                let dw = 0;
+                let dh = 0;
                 if (event.key === "ArrowLeft") dx = -step;
                 if (event.key === "ArrowRight") dx = step;
                 if (event.key === "ArrowUp") dy = -step;
@@ -1571,10 +1574,18 @@ function OverlayPreview(props: {
                 if (dx === 0 && dy === 0) return;
                 event.preventDefault();
                 props.onSelect(key);
+                if (event.altKey) {
+                  dw = dx;
+                  dh = dy;
+                  dx = 0;
+                  dy = 0;
+                }
                 props.onLayoutChange(key, snapLayout(props.config, key, {
                   ...layout,
                   x: layout.x + dx,
                   y: layout.y + dy,
+                  width: layout.width + dw,
+                  height: layout.height + dh,
                 }));
               }}
               aria-label={`${label}, position ${layout.x}, ${layout.y}${layout.locked ? ". Locked." : ". Use arrow keys to move."}`}
