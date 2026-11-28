@@ -17,9 +17,15 @@ cargo build --workspace --release
 cd settings
 npm ci
 npm audit --audit-level=moderate
+npm run audit:runtime
 npm run build
 npm run tauri build
 ```
+
+`npm run audit:runtime` is the release gate for shipped JavaScript. The full
+audit may still report advisories in Vite/PostCSS build tooling; those packages
+are not included in the packaged runtime, so they must be reviewed separately
+instead of being silently ignored.
 
 The frontend build checks TypeScript and produces the Vite bundle. The Tauri
 build packages that bundle with the matching `hashoverlay.exe` resource. Run

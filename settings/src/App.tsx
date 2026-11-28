@@ -267,11 +267,11 @@ function App() {
   const [historyVersion, setHistoryVersion] = useState(0);
   const revisionRef = useRef(0);
   const activeSave = useRef<Promise<boolean> | null>(null);
-  const queuedSaves = useRef<Array<{
+  const queuedSave = useRef<{
     config: OverlayConfig;
     status: string;
-    resolve: (result: boolean) => void;
-  }>>([]);
+    resolves: Array<(result: boolean) => void>;
+  } | null>(null);
   const saveTimer = useRef<number | null>(null);
 
   useEffect(() => {
@@ -398,7 +398,17 @@ function App() {
   async function persistConfig(nextConfig: OverlayConfig, successStatus = "Saved"): Promise<boolean> {
     if (activeSave.current) {
       return new Promise<boolean>((resolve) => {
-        queuedSaves.current.push({ config: nextConfig, status: successStatus, resolve });
+        if (queuedSave.current) {
+          queuedSave.current.config = nextConfig;
+          queuedSave.current.status = successStatus;
+          queuedSave.current.resolves.push(resolve);
+        } else {
+          queuedSave.current = {
+            config: nextConfig,
+            status: successStatus,
+            resolves: [resolve],
+          };
+        }
       });
     }
     setSaving(true);
@@ -424,9 +434,12 @@ function App() {
       } finally {
         activeSave.current = null;
         setSaving(false);
-        const queued = queuedSaves.current.shift();
+        const queued = queuedSave.current;
+        queuedSave.current = null;
         if (queued) {
-          void persistConfig(queued.config, queued.status).then(queued.resolve);
+          void persistConfig(queued.config, queued.status).then((result) => {
+            queued.resolves.forEach((resolve) => resolve(result));
+          });
         }
       }
     })();
