@@ -320,6 +320,9 @@ function App() {
       } else if (event.key.toLowerCase() === "y") {
         event.preventDefault();
         redoConfig();
+      } else if (event.key.toLowerCase() === "s" && !event.shiftKey) {
+        event.preventDefault();
+        void saveConfig();
       }
     };
     window.addEventListener("keydown", onKeyDown);
@@ -887,7 +890,7 @@ function App() {
           </button>
           <button className="primaryButton" onClick={saveConfig} disabled={saving}>
             <Save size={18} />
-            {saving ? "Saving" : "Save"}
+            {saving ? "Saving" : "Save (Ctrl+S)"}
           </button>
           <span className={`saveState ${saving ? "saving" : hasPendingChanges ? "pending" : "saved"}`} aria-live="polite">
             {saving ? "Saving changes" : hasPendingChanges ? "Changes pending" : "Auto-saved"}
