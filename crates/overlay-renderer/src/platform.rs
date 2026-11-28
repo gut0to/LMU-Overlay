@@ -4260,7 +4260,7 @@ mod windows_overlay {
     #[cfg(test)]
     mod tests {
         use super::*;
-        use crate::config::OverlayLayerConfig;
+        use crate::config::{OverlayLayerConfig, WidgetConfig};
         use telemetry_engine::{GamePhase, Gear, SessionKind};
         use windows_sys::Win32::UI::Input::KeyboardAndMouse::{MOD_ALT, MOD_CONTROL, MOD_SHIFT};
 
