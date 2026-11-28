@@ -366,7 +366,9 @@ function App() {
       hydratedConfig.current = true;
       setPath(response.path);
       setRevision(response.revision);
-      setStatus("Config loaded");
+      setStatus(response.recovered
+        ? "Config recovered from the last good backup"
+        : "Config loaded");
     } catch (error) {
       setStatus(String(error));
     }

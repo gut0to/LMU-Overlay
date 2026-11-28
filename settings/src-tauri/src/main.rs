@@ -29,14 +29,15 @@ struct ConfigResponse {
     path: String,
     config: OverlayConfig,
     revision: u64,
+    recovered: bool,
 }
 
 #[tauri::command]
 fn load_config() -> Result<ConfigResponse, String> {
     let path = overlay_config_path();
     OverlayConfig::save_default(&path).map_err(|error| error.to_string())?;
-    let config = match OverlayConfig::load(&path) {
-        Ok(config) => config,
+    let (config, recovered) = match OverlayConfig::load(&path) {
+        Ok(config) => (config, false),
         Err(error) => {
             let backup_path = path.with_extension("toml.last-good.bak");
             if !backup_path.exists() {
@@ -46,11 +47,15 @@ fn load_config() -> Result<ConfigResponse, String> {
             let _ = fs::copy(&path, &invalid_path);
             fs::copy(&backup_path, &path)
                 .map_err(|backup_error| format!("{error}; backup recovery failed: {backup_error}"))?;
-            OverlayConfig::load(&path)
-                .map_err(|recovery_error| format!("{error}; backup is also invalid: {recovery_error}"))?
+            (
+                OverlayConfig::load(&path).map_err(|recovery_error| {
+                    format!("{error}; backup is also invalid: {recovery_error}")
+                })?,
+                true,
+            )
         }
     };
-    Ok(ConfigResponse::new(path, config))
+    Ok(ConfigResponse::with_recovery(path, config, recovered))
 }
 
 #[tauri::command]
@@ -442,10 +447,15 @@ fn open_config_folder() -> Result<(), String> {
 
 impl ConfigResponse {
     fn new(path: PathBuf, config: OverlayConfig) -> Self {
+        Self::with_recovery(path, config, false)
+    }
+
+    fn with_recovery(path: PathBuf, config: OverlayConfig, recovered: bool) -> Self {
         Self {
             path: path.display().to_string(),
             config,
             revision: OverlayConfig::revision(&path).unwrap_or_default(),
+            recovered,
         }
     }
 }
