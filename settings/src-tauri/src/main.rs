@@ -35,7 +35,21 @@ struct ConfigResponse {
 fn load_config() -> Result<ConfigResponse, String> {
     let path = overlay_config_path();
     OverlayConfig::save_default(&path).map_err(|error| error.to_string())?;
-    let config = OverlayConfig::load(&path).map_err(|error| error.to_string())?;
+    let config = match OverlayConfig::load(&path) {
+        Ok(config) => config,
+        Err(error) => {
+            let backup_path = path.with_extension("toml.last-good.bak");
+            if !backup_path.exists() {
+                return Err(error.to_string());
+            }
+            let invalid_path = path.with_extension("toml.invalid.bak");
+            let _ = fs::copy(&path, &invalid_path);
+            fs::copy(&backup_path, &path)
+                .map_err(|backup_error| format!("{error}; backup recovery failed: {backup_error}"))?;
+            OverlayConfig::load(&path)
+                .map_err(|recovery_error| format!("{error}; backup is also invalid: {recovery_error}"))?
+        }
+    };
     Ok(ConfigResponse::new(path, config))
 }
 
