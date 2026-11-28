@@ -1051,10 +1051,11 @@ function App() {
               <p className="previewHint">This is the real screen position of the selected surface. Set it here, or use F10 in-game for direct adjustment.</p>
               <button className="secondaryButton geometryCopyButton" onClick={() => {
                 const windowConfig = (activeOverlayConfig ?? config).window;
-                void copyTextToClipboard(`x=${windowConfig.x}, y=${windowConfig.y}, width=${windowConfig.width}, height=${windowConfig.height}`);
-                setCopiedWindowGeometry(true);
-                window.setTimeout(() => setCopiedWindowGeometry(false), 1400);
-                setStatus("Window geometry copied");
+                void copyTextToClipboard(`x=${windowConfig.x}, y=${windowConfig.y}, width=${windowConfig.width}, height=${windowConfig.height}`).then((copied) => {
+                  setCopiedWindowGeometry(copied);
+                  window.setTimeout(() => setCopiedWindowGeometry(false), 1400);
+                  setStatus(copied ? "Window geometry copied" : "Could not copy window geometry");
+                });
               }}>{copiedWindowGeometry ? "Copied" : "Copy window geometry"}</button>
               <div className="windowPositionFields">
                 <NumberField label="Screen X" value={(activeOverlayConfig ?? config).window.x} onChange={(value) => setOverlayWindow(config, setConfig, activeOverlayId, "x", value)} />
@@ -1471,9 +1472,10 @@ function SurfaceMap(props: {
           <span>{selectedOverlay.window.width} × {selectedOverlay.window.height}</span>
           <span className={selectedOverlay.enabled ? "valueLive" : "valueMuted"}>{selectedOverlay.enabled ? "Enabled" : "Disabled"}</span>
           <button className="mapFitButton" onClick={() => {
-            void copyTextToClipboard(`${selectedOverlay.name}: x=${selectedOverlay.window.x}, y=${selectedOverlay.window.y}, width=${selectedOverlay.window.width}, height=${selectedOverlay.window.height}`);
-            setCopiedGeometry(true);
-            window.setTimeout(() => setCopiedGeometry(false), 1400);
+            void copyTextToClipboard(`${selectedOverlay.name}: x=${selectedOverlay.window.x}, y=${selectedOverlay.window.y}, width=${selectedOverlay.window.width}, height=${selectedOverlay.window.height}`).then((copied) => {
+              setCopiedGeometry(copied);
+              window.setTimeout(() => setCopiedGeometry(false), 1400);
+            });
           }}>{copiedGeometry ? "Copied" : "Copy geometry"}</button>
           <small>Focus a surface and use arrow keys to move it; hold Shift for 10 px.</small>
         </div>
@@ -1938,9 +1940,10 @@ function WidgetLayoutFields(props: {
     <>
       <div className="buttonRow geometryActions">
         <button className="secondaryButton" onClick={() => {
-          void copyTextToClipboard(`x=${props.layout.x}, y=${props.layout.y}, width=${props.layout.width}, height=${props.layout.height}, scale=${props.layout.scale}`);
-          setCopiedGeometry(true);
-          window.setTimeout(() => setCopiedGeometry(false), 1400);
+          void copyTextToClipboard(`x=${props.layout.x}, y=${props.layout.y}, width=${props.layout.width}, height=${props.layout.height}, scale=${props.layout.scale}`).then((copied) => {
+            setCopiedGeometry(copied);
+            window.setTimeout(() => setCopiedGeometry(false), 1400);
+          });
         }}>{copiedGeometry ? "Copied" : "Copy geometry"}</button>
         <button className="secondaryButton" onClick={() => props.onChange("x", Math.max(0, Math.round((props.windowWidth - scaledDimension(props.layout.width, props.layout.scale)) / 2)))}>Center horizontal</button>
         <button className="secondaryButton" onClick={() => props.onChange("y", Math.max(0, Math.round((props.windowHeight - scaledDimension(props.layout.height, props.layout.scale)) / 2)))}>Center vertical</button>
