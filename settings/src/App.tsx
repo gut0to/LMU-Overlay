@@ -265,7 +265,13 @@ function App() {
   const redoStack = useRef<string[]>([]);
   const applyingHistory = useRef(false);
   const [historyVersion, setHistoryVersion] = useState(0);
-  const saveSequence = useRef(0);
+  const revisionRef = useRef(0);
+  const activeSave = useRef<Promise<boolean> | null>(null);
+  const queuedSaves = useRef<Array<{
+    config: OverlayConfig;
+    status: string;
+    resolve: (result: boolean) => void;
+  }>>([]);
   const saveTimer = useRef<number | null>(null);
 
   useEffect(() => {
@@ -380,6 +386,7 @@ function App() {
       hydratedConfig.current = true;
       setPath(response.path);
       setRevision(response.revision);
+      revisionRef.current = response.revision;
       setStatus(response.recovered
         ? "Config recovered from the last good backup"
         : "Config loaded");
@@ -389,37 +396,42 @@ function App() {
   }
 
   async function persistConfig(nextConfig: OverlayConfig, successStatus = "Saved"): Promise<boolean> {
-    const sequence = ++saveSequence.current;
-    setSaving(true);
-    try {
-      const response = await invoke<LoadResponse>("save_config", {
-        config: nextConfig,
-        expected_revision: revision,
+    if (activeSave.current) {
+      return new Promise<boolean>((resolve) => {
+        queuedSaves.current.push({ config: nextConfig, status: successStatus, resolve });
       });
-      if (sequence !== saveSequence.current) {
-        return false;
-      }
-      const normalized = normalizeUiConfig(response.config);
-      setConfig(normalized);
-      lastSavedConfig.current = JSON.stringify(normalized);
-      historyPrevious.current = JSON.stringify(normalized);
-      undoStack.current = [];
-      redoStack.current = [];
-      setHistoryVersion((version) => version + 1);
-      setPath(response.path);
-      setRevision(response.revision);
-      setStatus(successStatus);
-      return true;
-    } catch (error) {
-      if (sequence === saveSequence.current) {
-        setStatus(String(error));
-      }
-      return false;
-    } finally {
-      if (sequence === saveSequence.current) {
-        setSaving(false);
-      }
     }
+    setSaving(true);
+    const save = (async () => {
+      try {
+        const response = await invoke<LoadResponse>("save_config", {
+          config: nextConfig,
+          expected_revision: revisionRef.current,
+        });
+        const normalized = normalizeUiConfig(response.config);
+        const serialized = JSON.stringify(normalized);
+        historyPrevious.current = serialized;
+        setConfig(normalized);
+        lastSavedConfig.current = serialized;
+        setPath(response.path);
+        setRevision(response.revision);
+        revisionRef.current = response.revision;
+        setStatus(successStatus);
+        return true;
+      } catch (error) {
+        setStatus(String(error));
+        return false;
+      } finally {
+        activeSave.current = null;
+        setSaving(false);
+        const queued = queuedSaves.current.shift();
+        if (queued) {
+          void persistConfig(queued.config, queued.status).then(queued.resolve);
+        }
+      }
+    })();
+    activeSave.current = save;
+    return save;
   }
 
   async function saveConfig(): Promise<boolean> {
@@ -477,7 +489,7 @@ function App() {
     try {
       const response = await invoke<LoadResponse>("import_config", {
         text: configText,
-        expected_revision: revision,
+        expected_revision: revisionRef.current,
       });
       const normalized = normalizeUiConfig(response.config);
       setConfig(normalized);
@@ -488,6 +500,7 @@ function App() {
       setHistoryVersion((version) => version + 1);
       setPath(response.path);
       setRevision(response.revision);
+      revisionRef.current = response.revision;
       setStatus("Config imported");
     } catch (error) {
       setStatus(String(error));
@@ -505,6 +518,7 @@ function App() {
       lastSavedConfig.current = JSON.stringify(normalized);
       setPath(response.path);
       setRevision(response.revision);
+      revisionRef.current = response.revision;
       setStatus("Config reset");
     } catch (error) {
       setStatus(String(error));
@@ -517,7 +531,7 @@ function App() {
     }
     try {
       const response = await invoke<LoadResponse>("restore_last_good_config", {
-        expected_revision: revision,
+        expected_revision: revisionRef.current,
       });
       const normalized = normalizeUiConfig(response.config);
       setConfig(normalized);
@@ -528,6 +542,7 @@ function App() {
       setHistoryVersion((version) => version + 1);
       setPath(response.path);
       setRevision(response.revision);
+      revisionRef.current = response.revision;
       setStatus("Last good configuration restored");
     } catch (error) {
       setStatus(String(error));
