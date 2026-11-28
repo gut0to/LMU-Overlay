@@ -495,6 +495,29 @@ function App() {
     }
   }
 
+  async function restoreLastGoodConfig() {
+    if (!window.confirm("Restore the last successfully saved configuration?")) {
+      return;
+    }
+    try {
+      const response = await invoke<LoadResponse>("restore_last_good_config", {
+        expected_revision: revision,
+      });
+      const normalized = normalizeUiConfig(response.config);
+      setConfig(normalized);
+      lastSavedConfig.current = JSON.stringify(normalized);
+      historyPrevious.current = JSON.stringify(normalized);
+      undoStack.current = [];
+      redoStack.current = [];
+      setHistoryVersion((version) => version + 1);
+      setPath(response.path);
+      setRevision(response.revision);
+      setStatus("Last good configuration restored");
+    } catch (error) {
+      setStatus(String(error));
+    }
+  }
+
   async function startOverlay() {
     try {
       const saved = await saveConfig();
@@ -1238,6 +1261,9 @@ function App() {
             </button>
             <button className="dangerButton" onClick={resetConfig}>
               Reset all
+            </button>
+            <button className="secondaryButton" onClick={restoreLastGoodConfig}>
+              Restore last good
             </button>
           </div>
           <label className="field stack">

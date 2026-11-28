@@ -88,6 +88,22 @@ fn reset_config() -> Result<ConfigResponse, String> {
 }
 
 #[tauri::command]
+fn restore_last_good_config(expected_revision: u64) -> Result<ConfigResponse, String> {
+    let path = overlay_config_path();
+    let backup_path = path.with_extension("toml.last-good.bak");
+    let text = fs::read_to_string(&backup_path)
+        .map_err(|error| format!("Could not read the last good configuration: {error}"))?;
+    let mut config: OverlayConfig = toml::from_str(&text)
+        .map_err(|error| format!("The last good configuration is invalid: {error}"))?;
+    config
+        .save_if_revision(&path, expected_revision)
+        .map_err(|error| error.to_string())?;
+    reload_overlay_config_after_save()?;
+    let config = OverlayConfig::load(&path).map_err(|error| error.to_string())?;
+    Ok(ConfigResponse::new(path, config))
+}
+
+#[tauri::command]
 fn widget_catalog() -> Vec<WidgetDefinition> {
     overlay_widget_catalog().to_vec()
 }
@@ -438,6 +454,7 @@ fn main() {
             export_config,
             import_config,
             reset_config,
+            restore_last_good_config,
             widget_catalog,
             start_overlay,
             stop_overlay,
