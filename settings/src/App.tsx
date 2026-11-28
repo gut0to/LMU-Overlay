@@ -1051,7 +1051,7 @@ function App() {
               <p className="previewHint">This is the real screen position of the selected surface. Set it here, or use F10 in-game for direct adjustment.</p>
               <button className="secondaryButton geometryCopyButton" onClick={() => {
                 const windowConfig = (activeOverlayConfig ?? config).window;
-                void navigator.clipboard?.writeText(`x=${windowConfig.x}, y=${windowConfig.y}, width=${windowConfig.width}, height=${windowConfig.height}`);
+                void copyTextToClipboard(`x=${windowConfig.x}, y=${windowConfig.y}, width=${windowConfig.width}, height=${windowConfig.height}`);
                 setCopiedWindowGeometry(true);
                 window.setTimeout(() => setCopiedWindowGeometry(false), 1400);
                 setStatus("Window geometry copied");
@@ -1471,7 +1471,7 @@ function SurfaceMap(props: {
           <span>{selectedOverlay.window.width} × {selectedOverlay.window.height}</span>
           <span className={selectedOverlay.enabled ? "valueLive" : "valueMuted"}>{selectedOverlay.enabled ? "Enabled" : "Disabled"}</span>
           <button className="mapFitButton" onClick={() => {
-            void navigator.clipboard?.writeText(`${selectedOverlay.name}: x=${selectedOverlay.window.x}, y=${selectedOverlay.window.y}, width=${selectedOverlay.window.width}, height=${selectedOverlay.window.height}`);
+            void copyTextToClipboard(`${selectedOverlay.name}: x=${selectedOverlay.window.x}, y=${selectedOverlay.window.y}, width=${selectedOverlay.window.width}, height=${selectedOverlay.window.height}`);
             setCopiedGeometry(true);
             window.setTimeout(() => setCopiedGeometry(false), 1400);
           }}>{copiedGeometry ? "Copied" : "Copy geometry"}</button>
@@ -1649,6 +1649,28 @@ function clamp(value: number, min: number, max: number) {
 
 function finiteInteger(value: number, fallback: number) {
   return Number.isFinite(value) ? Math.round(value) : fallback;
+}
+
+async function copyTextToClipboard(value: string): Promise<boolean> {
+  try {
+    if (navigator.clipboard) {
+      await navigator.clipboard.writeText(value);
+      return true;
+    }
+  } catch {
+    // Tauri/webview permissions can reject the modern clipboard API.
+  }
+
+  const textarea = document.createElement("textarea");
+  textarea.value = value;
+  textarea.setAttribute("readonly", "true");
+  textarea.style.position = "fixed";
+  textarea.style.opacity = "0";
+  document.body.appendChild(textarea);
+  textarea.select();
+  const copied = document.execCommand("copy");
+  textarea.remove();
+  return copied;
 }
 
 function boundedInteger(value: number, min: number, max: number, fallback: number) {
@@ -1916,7 +1938,7 @@ function WidgetLayoutFields(props: {
     <>
       <div className="buttonRow geometryActions">
         <button className="secondaryButton" onClick={() => {
-          void navigator.clipboard?.writeText(`x=${props.layout.x}, y=${props.layout.y}, width=${props.layout.width}, height=${props.layout.height}, scale=${props.layout.scale}`);
+          void copyTextToClipboard(`x=${props.layout.x}, y=${props.layout.y}, width=${props.layout.width}, height=${props.layout.height}, scale=${props.layout.scale}`);
           setCopiedGeometry(true);
           window.setTimeout(() => setCopiedGeometry(false), 1400);
         }}>{copiedGeometry ? "Copied" : "Copy geometry"}</button>
