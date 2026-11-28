@@ -3801,37 +3801,38 @@ mod windows_overlay {
             .map(|(_, area)| area)
             .collect::<Vec<_>>();
         let layout = widget_layout_mut(config, widget);
-        let mut area = area_from_layout(layout);
+        let area = area_from_layout(layout);
 
+        let mut x_targets = Vec::with_capacity(others.len() * 4);
+        let mut y_targets = Vec::with_capacity(others.len() * 4);
         for other in others {
-            let x_targets = [
+            x_targets.extend([
                 other.x,
                 other.right(),
                 other.x - area.width,
                 other.right() - area.width,
-            ];
-            let y_targets = [
+            ]);
+            y_targets.extend([
                 other.y,
                 other.bottom(),
                 other.y - area.height,
                 other.bottom() - area.height,
-            ];
-            let nearest = |value: i32, targets: &[i32]| {
-                targets
-                    .iter()
-                    .copied()
-                    .min_by_key(|target| (target - value).abs())
-                    .unwrap_or(value)
-            };
-            let x_target = nearest(area.x, &x_targets);
-            let y_target = nearest(area.y, &y_targets);
-            if (x_target - area.x).abs() <= snap_distance {
-                layout.x = x_target;
-            }
-            if (y_target - area.y).abs() <= snap_distance {
-                layout.y = y_target;
-            }
-            area = area_from_layout(layout);
+            ]);
+        }
+        let nearest = |value: i32, targets: &[i32]| {
+            targets
+                .iter()
+                .copied()
+                .min_by_key(|target| (target - value).abs())
+                .unwrap_or(value)
+        };
+        let x_target = nearest(area.x, &x_targets);
+        let y_target = nearest(area.y, &y_targets);
+        if (x_target - area.x).abs() <= snap_distance {
+            layout.x = x_target;
+        }
+        if (y_target - area.y).abs() <= snap_distance {
+            layout.y = y_target;
         }
     }
 

@@ -1799,42 +1799,40 @@ function snapToEdges(config: OverlayConfig, layout: WidgetLayout): WidgetLayout 
 }
 
 function snapToWidgets(config: OverlayConfig, widget: LayoutSelection, layout: WidgetLayout): WidgetLayout {
-  let next = { ...layout };
+  const next = { ...layout };
   const distance = config.layout.snap_distance;
+  const nextWidth = scaledDimension(next.width, next.scale);
+  const nextHeight = scaledDimension(next.height, next.scale);
+  const xCandidates: number[] = [];
+  const yCandidates: number[] = [];
   for (const { key, layout: other } of layoutEntries(config)) {
     if (key === widget) {
       continue;
     }
-    const nextWidth = scaledDimension(next.width, next.scale);
-    const nextHeight = scaledDimension(next.height, next.scale);
     const otherWidth = scaledDimension(other.width, other.scale);
     const otherHeight = scaledDimension(other.height, other.scale);
     const otherRight = other.x + otherWidth;
     const otherBottom = other.y + otherHeight;
-    const xTargets = [
+    xCandidates.push(
       other.x,
       otherRight,
       other.x - nextWidth,
       otherRight - nextWidth,
-    ];
-    const yTargets = [
+    );
+    yCandidates.push(
       other.y,
       otherBottom,
       other.y - nextHeight,
       otherBottom - nextHeight,
-    ];
-    const nearest = (value: number, targets: number[]) => targets.reduce((best, target) =>
-      Math.abs(target - value) < Math.abs(best - value) ? target : best,
-    targets[0]);
-    const xTarget = nearest(next.x, xTargets);
-    const yTarget = nearest(next.y, yTargets);
-    if (Math.abs(xTarget - next.x) <= distance) {
-      next.x = xTarget;
-    }
-    if (Math.abs(yTarget - next.y) <= distance) {
-      next.y = yTarget;
-    }
+    );
   }
+  const nearest = (value: number, targets: number[]) => targets.reduce((best, target) =>
+    Math.abs(target - value) < Math.abs(best - value) ? target : best,
+  targets[0] ?? value);
+  const xTarget = nearest(next.x, xCandidates);
+  const yTarget = nearest(next.y, yCandidates);
+  if (Math.abs(xTarget - next.x) <= distance) next.x = xTarget;
+  if (Math.abs(yTarget - next.y) <= distance) next.y = yTarget;
   return next;
 }
 
