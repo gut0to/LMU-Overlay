@@ -1705,8 +1705,12 @@ mod windows_overlay {
                 .flag
                 .map_or_else(|| "FLAG --".to_string(), semantic_flag),
             "fuel" => match (
-                snapshot.fuel_current_liters.filter(|value| value.is_finite() && *value >= 0.0),
-                snapshot.fuel_capacity_liters.filter(|value| value.is_finite() && *value > 0.0),
+                snapshot
+                    .fuel_current_liters
+                    .filter(|value| value.is_finite() && *value >= 0.0),
+                snapshot
+                    .fuel_capacity_liters
+                    .filter(|value| value.is_finite() && *value > 0.0),
             ) {
                 (Some(fuel), Some(capacity)) if fuel <= capacity => {
                     format!(
@@ -2759,7 +2763,7 @@ mod windows_overlay {
             .filter(|value| value.is_finite() && *value >= 0.0)
             .map(|value| {
                 if config.units.pressure == "psi" {
-                value * 0.1450377377
+                    value * 0.1450377377
                 } else {
                     value
                 }

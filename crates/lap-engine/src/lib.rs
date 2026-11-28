@@ -615,11 +615,7 @@ impl LapEngine {
                 .is_none_or(|last| point.progress > last.progress)
             {
                 if self.current_points.len() >= MAX_CURRENT_LAP_POINTS {
-                    self.current_points = self
-                        .current_points
-                        .drain(..)
-                        .step_by(2)
-                        .collect();
+                    self.current_points = self.current_points.drain(..).step_by(2).collect();
                 }
                 self.current_points.push(point);
             }
