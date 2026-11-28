@@ -1282,7 +1282,15 @@ function App() {
             </div>
             <p>Drag the widget in the preview or use the shortcuts below to place it precisely.</p>
           </div>
-          <WidgetTools clipboard={layoutClipboard} onCopy={(value) => { setLayoutClipboard({ ...value, source: `${activeOverlay?.name ?? activeOverlayId} / ${value.source}` }); setStatus("Widget layout copied inside Settings"); }} selected={selectedLayout} entries={availableLayoutEntries} window={(activeOverlayConfig ?? config).window} locked={config.layout.lock_all}
+          <WidgetTools clipboard={layoutClipboard} onCopy={(value) => { setLayoutClipboard({ ...value, source: `${activeOverlay?.name ?? activeOverlayId} / ${value.source}` }); setStatus("Widget layout copied inside Settings"); }} onReplaceAll={(layouts) => {
+            let next = config;
+            availableLayoutEntries.forEach((entry, index) => {
+              const layout = layouts[index];
+              if (layout) next = updateOverlayLayoutSelection(next, activeOverlayId, entry.key, layout);
+            });
+            setConfig(next);
+            setStatus("Widgets distributed");
+          }} selected={selectedLayout} entries={availableLayoutEntries} window={(activeOverlayConfig ?? config).window} locked={config.layout.lock_all}
             onReplace={(layout) => setConfig((current) => current ? updateOverlayLayoutSelection(current, activeOverlayId, selectedLayout, layout) : current)} />
           <WidgetLayoutFields
             key={selectedLayout}

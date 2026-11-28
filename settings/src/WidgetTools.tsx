@@ -9,6 +9,8 @@ import {
   alignWidgetToReference,
   nudgeWidget,
   moveWidgetInStack,
+  distributeWidgetLayouts,
+  type WidgetDistribution,
   type WidgetAlignment,
 } from "./layout-tools";
 import type { LayoutSelection, WidgetLayout, WindowConfig } from "./types";
@@ -24,6 +26,7 @@ type WidgetToolsProps = {
   window: WindowConfig;
   locked: boolean;
   onReplace: (layout: WidgetLayout) => void;
+  onReplaceAll: (layouts: WidgetLayout[]) => void;
   clipboard: LayoutClipboard | null;
   onCopy: (clipboard: LayoutClipboard) => void;
 };
@@ -86,6 +89,22 @@ export function WidgetTools(props: WidgetToolsProps) {
               }}
             >
               {label}
+            </button>
+          ))}
+        </div>
+        <div className="buttonRow">
+          {(["horizontal", "vertical"] as WidgetDistribution[]).map((axis) => (
+            <button
+              key={axis}
+              className="secondaryButton"
+              disabled={props.entries.length < 3}
+              onClick={() => props.onReplaceAll(distributeWidgetLayouts(
+                props.window,
+                props.entries.map((entry) => entry.layout),
+                axis,
+              ))}
+            >
+              Distribute {axis === "horizontal" ? "horizontally" : "vertically"}
             </button>
           ))}
         </div>
