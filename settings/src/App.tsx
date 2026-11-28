@@ -1,6 +1,52 @@
+import { useConfigInspection, type ConfigInspection } from "./useConfigInspection";
+import { compareConfiguration } from "./config-conflicts";
+import { importScopes, isImportScope, type ImportScope } from "./import-scopes";
+import { importRequestKey, readImportRequest } from "./import-request";
+import { useAutosave } from "./useAutosave";
+import { restoreSavePreferences, SAVE_PREFERENCES_KEY } from "./save-preferences";
+import { ConfigBackups } from "./ConfigBackups";
+import { useConfigBackups } from "./useConfigBackups";
+import { fitWindowToWorkspace } from "./display-placement";
+import { DisplayWorkspacePicker } from "./DisplayWorkspacePicker";
+import { parseDisplays, type Display } from "./displays";
+import { useVisiblePolling } from "./useVisiblePolling";
+import { initialHostState, projectHostState } from "./host-state";
+import { updateOverlayLayoutSelection } from "./layout-state";
+import type { LayoutClipboard } from "./layout-clipboard";
+import { layoutNudge } from "./layout-shortcuts";
+import { nudgeWidget, fitWindowToWidgets } from "./layout-tools";
+import { WidgetTools } from "./WidgetTools";
+import { configurationChanges, formatChangeValue } from "./config-changes";
+import { useImportPreview } from "./useImportPreview";
+import { useDraftPersistence } from "./useDraftPersistence";
+import {
+  legacySurfaceByWidgetKey,
+  catalogWidgetEnabled,
+  setCatalogWidgets,
+  preserveOtherSurfaceWidgets,
+  synchronizeWidgetMembership as syncExtraWidgetsWithOverlayMembership,
+  activeLegacyWidgetEnabled,
+  overlayIdUsedByOtherLayer,
+} from "./widget-membership";
+import { createDraft, findRecovery, type RecoveryDraft } from "./drafts";
+import { DraftStore } from "./draft-storage";
+import {
+  currentProfile,
+  profilesMatch,
+  addCustomPreset,
+  renameCustomPreset,
+  saveCurrentIntoCustomPreset,
+  deleteCustomPreset,
+  duplicateCustomPreset,
+  moveCustomPreset,
+  normalizePresetName,
+  CUSTOM_PRESET_LIMIT,
+} from "./presets";
 import { invoke } from "@tauri-apps/api/core";
 import {
   Activity,
+  ArrowUp,
+  ArrowDown,
   Copy,
   FolderOpen,
   Gauge,
@@ -11,18 +57,29 @@ import {
   Play,
   Plus,
   RotateCcw,
-  Redo2,
   Save,
   SlidersHorizontal,
   Square,
   Timer,
   Trash2,
   Undo2,
+  Redo2,
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { historyShortcut } from "./history-shortcut";
+import { useConfigHistory } from "./useConfigHistory";
+import { saveFeedback } from "./save-feedback";
+import { StatusRequest } from "./status-request";
+import { snapToWidgetLayouts } from "./snapping";
+import { normalizeWindowField } from "./window-values";
+import { normalizeWidgetLayoutForWindow, scaledDimension } from "./geometry";
+import { acceptSavedConfig } from "./save-result";
+import { ConfigTasks } from "./config-tasks";
+import { matchesSearch } from "./search";
+import { captureHotkey, normalizeHotkey } from "./hotkeys";
+import { restoreWorkspace, type WorkspaceSize } from "./workspace";
 import type {
   CoachingConfig,
-  CustomPresetConfig,
   HotkeyConfig,
   LayoutConfig,
   LayoutSelection,
@@ -55,7 +112,6 @@ const presetNames = ["practice", "qualifying", "race", "endurance", "minimal"] a
 type StandardPresetKey = (typeof presetNames)[number];
 const pages = ["Dashboard", "Widgets", "Layout", "Appearance", "Timing", "Coaching", "Performance", "Hotkeys", "Presets", "Advanced"] as const;
 type Page = (typeof pages)[number];
-type WorkspaceSize = { width: number; height: number; originX: number; originY: number };
 const workspacePresets: Array<[string, WorkspaceSize]> = [
   ["Primary 1080p", { width: 1920, height: 1080, originX: 0, originY: 0 }],
   ["Primary 1440p", { width: 2560, height: 1440, originX: 0, originY: 0 }],
@@ -147,19 +203,6 @@ const widgetLabels: Array<[keyof WidgetConfig, string]> = [
   ["performance_monitor", "Performance monitor"],
 ];
 
-const legacyWidgetById: Partial<Record<string, keyof WidgetConfig>> = {
-  telemetry: "speed_gear_rpm",
-  inputs: "pedals",
-  steering: "steering",
-  lap_timing: "lap_timing",
-  timing: "delta_timing",
-  sectors: "sectors",
-  mini_sectors: "mini_sector_widget",
-  input_history: "input_history",
-  coaching: "coaching",
-  performance: "performance_monitor",
-};
-
 const layoutLabels: Array<[LayoutWidgetKey, string]> = [
   ["telemetry", "Telemetry"],
   ["inputs", "Inputs"],
@@ -170,22 +213,6 @@ const layoutLabels: Array<[LayoutWidgetKey, string]> = [
   ["coaching", "Coaching"],
   ["performance", "Performance"],
 ];
-
-const legacySurfaceByWidgetKey: Record<keyof WidgetConfig, LayoutWidgetKey | null> = {
-  title: "telemetry",
-  speed_gear_rpm: "telemetry",
-  pedals: "inputs",
-  steering: "inputs",
-  lap_info: "lap_timing",
-  lap_timing: "lap_timing",
-  sectors: "sectors",
-  mini_sector_widget: "mini_sectors",
-  input_history: "inputs",
-  delta_timing: "timing",
-  ghost_inputs: "inputs",
-  coaching: "coaching",
-  performance_monitor: "performance",
-};
 
 const colorLabels: Array<[keyof StyleConfig, string]> = [
   ["background", "Background"],
@@ -230,59 +257,90 @@ function normalizeUiConfig(raw: OverlayConfig): OverlayConfig {
   });
 }
 
+function inspectSavedFile() { return invoke<ConfigInspection>("inspect_saved_config"); }
+
+function loadConfigBackups() { return invoke<unknown>("list_config_backups"); }
+
+function validateImportText(source: string) { return invoke<OverlayConfig>("preview_scoped_import", readImportRequest(source)); }
+
 function App() {
-  const [config, setConfig] = useState<OverlayConfig | null>(null);
+  const { config, setConfig, replaceConfig, acknowledgeConfig, undo, redo, beginEdit, endEdit, canUndo, canRedo, editingGesture } = useConfigHistory<OverlayConfig>();
   const [path, setPath] = useState("");
-  const [revision, setRevision] = useState(0);
+  const backupList = useConfigBackups(path, loadConfigBackups);
+  const [backupBusy, setBackupBusy] = useState(false);
+  const [backupError, setBackupError] = useState<string | null>(null);
+  const revision = useRef("0");
+  const draftStore = useRef(new DraftStore(() => window.localStorage));
+  const recoveryChecked = useRef(false);
+  const [recovery, setRecovery] = useState<RecoveryDraft | null>(null);
+  const [savePreferences, setSavePreferences] = useState(() => {
+    try { return restoreSavePreferences(window.localStorage.getItem(SAVE_PREFERENCES_KEY)); }
+    catch { return restoreSavePreferences(null); }
+  });
+  const [savePreferenceError, setSavePreferenceError] = useState<string | null>(null);
+  useEffect(() => {
+    try { window.localStorage.setItem(SAVE_PREFERENCES_KEY, JSON.stringify(savePreferences)); setSavePreferenceError(null); }
+    catch { setSavePreferenceError("Could not keep the save preference. Your choice still applies until Settings closes."); }
+  }, [savePreferences]);
+  const [pauseAutosave, setPauseAutosave] = useState(false);
+  const [recoveryError, setRecoveryError] = useState<string | null>(null);
+  const configTasks = useRef(new ConfigTasks());
   const [status, setStatus] = useState("Loading config");
   const [saving, setSaving] = useState(false);
+  const [replacingConfig, setReplacingConfig] = useState(false);
+  const [hostState, setHostState] = useState(initialHostState);
   const [overlayRunning, setOverlayRunning] = useState(false);
   const [overlayEditMode, setOverlayEditMode] = useState(false);
   const [overlayVisible, setOverlayVisible] = useState(true);
   const [copiedWindowGeometry, setCopiedWindowGeometry] = useState(false);
+  const copiedWindowTimer = useRef<number | null>(null);
+  useEffect(() => () => { if (copiedWindowTimer.current !== null) window.clearTimeout(copiedWindowTimer.current); }, []);
+  const [layoutClipboard, setLayoutClipboard] = useState<LayoutClipboard | null>(null);
   const [selectedLayout, setSelectedLayout] = useState<LayoutSelection>("telemetry");
   const [layoutSearch, setLayoutSearch] = useState("");
   const [activePage, setActivePage] = useState<Page>("Dashboard");
   const [defaultConfigState, setDefaultConfigState] = useState<OverlayConfig | null>(null);
   const [configText, setConfigText] = useState("");
+  const [importScope, setImportScope] = useState<ImportScope>("full");
+  const importSource = useMemo(() => importRequestKey(config, configText, importScope), [config, configText, importScope]);
+  const importPreview = useImportPreview(importSource, validateImportText);
   const [widgetCatalog, setWidgetCatalog] = useState<WidgetDefinition[]>([]);
+  const [presetSearch, setPresetSearch] = useState("");
   const [widgetSearch, setWidgetSearch] = useState("");
+  const [availableWidgetsOnly, setAvailableWidgetsOnly] = useState(false);
+  const [widgetVisibility, setWidgetVisibility] = useState("all");
   const [widgetCategory, setWidgetCategory] = useState("All");
   const [activeOverlayId, setActiveOverlayId] = useState("main");
+  const [loadingDisplays, setLoadingDisplays] = useState(false);
+  const [displayError, setDisplayError] = useState<string | null>(null);
+  const [displays, setDisplays] = useState<Display[]>([]);
   const [workspace, setWorkspace] = useState<WorkspaceSize>(() => {
     try {
-      const saved = window.localStorage.getItem(workspaceStorageKey);
-      if (saved) return { ...workspacePresets[0][1], ...JSON.parse(saved) } as WorkspaceSize;
+      return restoreWorkspace(window.localStorage.getItem(workspaceStorageKey), workspacePresets[0][1]);
     } catch {
       // Ignore malformed editor-only state and use the safe default.
     }
     return workspacePresets[0][1];
   });
   const hydratedConfig = useRef(false);
+  const statusRequest = useRef(new StatusRequest());
+  const hostStateGeneration = useRef(0);
   const lastSavedConfig = useRef("");
-  const historyPrevious = useRef("");
-  const undoStack = useRef<string[]>([]);
-  const redoStack = useRef<string[]>([]);
-  const applyingHistory = useRef(false);
-  const [historyVersion, setHistoryVersion] = useState(0);
-  const revisionRef = useRef(0);
-  const activeSave = useRef<Promise<boolean> | null>(null);
-  const queuedSave = useRef<{
-    config: OverlayConfig;
-    status: string;
-    resolves: Array<(result: boolean) => void>;
-  } | null>(null);
-  const saveTimer = useRef<number | null>(null);
+  const failedSave = useRef<string | null>(null);
+  const reloadWarning = useRef<string | null>(null);
+  const configPath = useRef(path);
+  configPath.current = path;
+  const inspectionKey = JSON.stringify({ path, config, baseline: lastSavedConfig.current });
+  const diskInspection = useConfigInspection(inspectionKey, inspectSavedFile);
+  const currentConfig = useRef(config);
+  currentConfig.current = config;
 
   useEffect(() => {
     void loadConfig();
     void loadDefaultConfig();
     void loadWidgetCatalog();
-    void refreshOverlayStatus();
-    const id = window.setInterval(() => {
-      void refreshOverlayStatus();
-    }, 1500);
-    return () => window.clearInterval(id);
+    void loadDisplays();
+
   }, []);
 
   useEffect(() => {
@@ -291,82 +349,85 @@ function App() {
     }
   }, [config, activeOverlayId]);
 
+  const cancelAutosave = useAutosave(config, lastSavedConfig.current, failedSave.current,
+    hydratedConfig.current && !saving && !replacingConfig && !recovery && !pauseAutosave && savePreferences.autosave && !editingGesture,
+    (value) => persistConfig(value, "Changes saved"));
+
   useEffect(() => {
-    if (!config || !hydratedConfig.current) return;
-    const serialized = JSON.stringify(config);
-    if (!historyPrevious.current) {
-      historyPrevious.current = serialized;
-    } else if (serialized !== historyPrevious.current) {
-      if (!applyingHistory.current) {
-        undoStack.current = [...undoStack.current.slice(-49), historyPrevious.current];
-        redoStack.current = [];
+    const saveShortcut = (event: KeyboardEvent) => {
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "s") {
+        event.preventDefault();
+        if (!saving && !recovery && !event.repeat) void saveConfig();
       }
-      historyPrevious.current = serialized;
-      applyingHistory.current = false;
-      setHistoryVersion((version) => version + 1);
+    };
+    window.addEventListener("keydown", saveShortcut);
+    return () => window.removeEventListener("keydown", saveShortcut);
+  }, [saving, recovery]);
+
+  useEffect(() => {
+    const handleHistory = (event: KeyboardEvent) => {
+      if (saving || replacingConfig || editingGesture || recovery) return;
+      const target = event.target;
+      const editingText = target instanceof HTMLElement && (target.isContentEditable || Boolean(target.closest("input, textarea, select, [role='textbox']")));
+      const action = historyShortcut(event, editingText);
+      if (action === "undo" && canUndo) { event.preventDefault(); undo(); }
+      if (action === "redo" && canRedo) { event.preventDefault(); redo(); }
+    };
+    window.addEventListener("keydown", handleHistory);
+    return () => window.removeEventListener("keydown", handleHistory);
+  }, [saving, replacingConfig, editingGesture, recovery, canUndo, canRedo, undo, redo]);
+
+  useEffect(() => {
+    const protectEdits = (event: BeforeUnloadEvent) => {
+      if (hydratedConfig.current && currentConfig.current && JSON.stringify(currentConfig.current) !== lastSavedConfig.current) {
+        try { draftStore.current.write(createDraft(configPath.current, lastSavedConfig.current, currentConfig.current)); }
+        catch { /* Keep the browser's unsaved-change protection if local recovery fails. */ }
+        event.preventDefault();
+        event.returnValue = "";
+      }
+    };
+    window.addEventListener("beforeunload", protectEdits);
+    return () => window.removeEventListener("beforeunload", protectEdits);
+  }, []);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(workspaceStorageKey, JSON.stringify(workspace));
+    } catch {
+      // The editor remains usable when storage is full or unavailable.
     }
-    if (serialized === lastSavedConfig.current) return;
-    if (saveTimer.current !== null) window.clearTimeout(saveTimer.current);
-    saveTimer.current = window.setTimeout(() => {
-      void persistConfig(config, "Changes saved");
-      saveTimer.current = null;
-    }, 850);
-    return () => {
-      if (saveTimer.current !== null) window.clearTimeout(saveTimer.current);
-    };
-  }, [config]);
-
-  useEffect(() => {
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (!(event.ctrlKey || event.metaKey) || event.altKey) return;
-      if (event.key.toLowerCase() === "z") {
-        event.preventDefault();
-        if (event.shiftKey) redoConfig();
-        else undoConfig();
-      } else if (event.key.toLowerCase() === "y") {
-        event.preventDefault();
-        redoConfig();
-      } else if (event.key.toLowerCase() === "s" && !event.shiftKey) {
-        event.preventDefault();
-        void saveConfig();
-      }
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  });
-
-  useEffect(() => {
-    window.localStorage.setItem(workspaceStorageKey, JSON.stringify(workspace));
   }, [workspace]);
 
-  useEffect(() => {
-    if (!config || !hydratedConfig.current) return;
-    const onBeforeUnload = (event: BeforeUnloadEvent) => {
-      if (JSON.stringify(config) === lastSavedConfig.current) return;
-      event.preventDefault();
-      event.returnValue = "";
-    };
-    window.addEventListener("beforeunload", onBeforeUnload);
-    return () => window.removeEventListener("beforeunload", onBeforeUnload);
-  }, [config]);
+  useDraftPersistence(config, path, lastSavedConfig.current,
+    hydratedConfig.current && !replacingConfig && !recovery,
+    draftStore.current, setRecoveryError);
+
+  useVisiblePolling(refreshOverlayStatus);
+
+  function invalidateHostState() { hostStateGeneration.current++; statusRequest.current.invalidate(); }
 
   async function refreshOverlayStatus(): Promise<boolean> {
-    try {
-      const running = await invoke<boolean>("overlay_status");
-      setOverlayRunning(running);
-      if (running) {
-        const editing = await invoke<boolean>("overlay_edit_status");
-        setOverlayEditMode(editing);
-        setOverlayVisible(await invoke<boolean>("overlay_visibility_status"));
-      } else {
+    const generation = hostStateGeneration.current;
+    return statusRequest.current.run(async () => {
+      try {
+        const snapshot = projectHostState(await invoke<unknown>("host_state"));
+        if (generation !== hostStateGeneration.current) return snapshot.state === "running";
+        setHostState(snapshot);
+        const running = snapshot.state === "running";
+        setOverlayRunning(running);
+        setOverlayEditMode(snapshot.editing);
+        setOverlayVisible(snapshot.visible);
+        return running;
+      } catch (error) {
+        const snapshot = projectHostState({ state: "unreachable", error: String(error) });
+        if (generation !== hostStateGeneration.current) return false;
+        setHostState(snapshot);
+        setOverlayRunning(false);
         setOverlayEditMode(false);
         setOverlayVisible(false);
+        return false;
       }
-      return running;
-    } catch (error) {
-      setStatus(String(error));
-      return false;
-    }
+    });
   }
 
   async function loadConfig(force = false) {
@@ -374,102 +435,93 @@ function App() {
       && !window.confirm("You have unsaved changes. Reloading will discard them. Continue?")) {
       return;
     }
+    cancelAutosave();
+    await configTasks.current.run(async () => {
+      setSaving(true);
+      setReplacingConfig(true);
+      try {
+        const response = await invoke<LoadResponse>("load_config");
+        const normalized = normalizeUiConfig(response.config);
+        replaceConfig(normalized);
+        lastSavedConfig.current = JSON.stringify(normalized);
+        hydratedConfig.current = true;
+        setPath(response.path);
+        revision.current = response.revision;
+        reloadWarning.current = response.reload_warning ?? null;
+        setStatus(saveFeedback("Config loaded", response.reload_warning).message);
+        failedSave.current = null;
+        setPauseAutosave(false);
+        if (!recoveryChecked.current) {
+          const stored = draftStore.current.read();
+          setRecoveryError(stored.error);
+          setRecovery(findRecovery(stored.raw, response.path, normalized));
+          recoveryChecked.current = true;
+        }
+      } catch (error) {
+        setStatus(String(error));
+      } finally {
+        setReplacingConfig(false);
+        setSaving(false);
+      }
+    });
+  }
+
+  async function restoreRecovery() {
+    if (!recovery) return;
+    setReplacingConfig(true);
     try {
-      const response = await invoke<LoadResponse>("load_config");
-      const normalized = normalizeUiConfig(response.config);
-      setConfig(normalized);
-      lastSavedConfig.current = JSON.stringify(normalized);
-      historyPrevious.current = JSON.stringify(normalized);
-      undoStack.current = [];
-      redoStack.current = [];
-      setHistoryVersion((version) => version + 1);
-      hydratedConfig.current = true;
-      setPath(response.path);
-      setRevision(response.revision);
-      revisionRef.current = response.revision;
-      setStatus(response.recovered
-        ? "Config recovered from the last good backup"
-        : "Config loaded");
+      const validated = await invoke<OverlayConfig>("validate_config", { config: recovery.draft.config });
+      setPauseAutosave(true);
+      setConfig(normalizeUiConfig(validated));
+      setRecovery(null);
+      setStatus("Draft recovered. Review the setup, then choose Save to apply it.");
     } catch (error) {
-      setStatus(String(error));
-    }
+      setRecoveryError(`Could not restore the draft: ${String(error)}`);
+    } finally { setReplacingConfig(false); }
   }
 
   async function persistConfig(nextConfig: OverlayConfig, successStatus = "Saved"): Promise<boolean> {
-    if (activeSave.current) {
-      return new Promise<boolean>((resolve) => {
-        if (queuedSave.current) {
-          queuedSave.current.config = nextConfig;
-          queuedSave.current.status = successStatus;
-          queuedSave.current.resolves.push(resolve);
-        } else {
-          queuedSave.current = {
-            config: nextConfig,
-            status: successStatus,
-            resolves: [resolve],
-          };
-        }
-      });
-    }
-    setSaving(true);
-    const save = (async () => {
+    cancelAutosave();
+    return configTasks.current.run(async () => {
+      if (successStatus === "Changes saved" && JSON.stringify(nextConfig) === lastSavedConfig.current) return true;
+      setSaving(true);
       try {
         const response = await invoke<LoadResponse>("save_config", {
           config: nextConfig,
-          expected_revision: revisionRef.current,
+          expected_revision: revision.current,
         });
+        failedSave.current = null;
+        setPauseAutosave(false);
         const normalized = normalizeUiConfig(response.config);
-        const serialized = JSON.stringify(normalized);
-        historyPrevious.current = serialized;
-        setConfig(normalized);
-        lastSavedConfig.current = serialized;
+        acknowledgeConfig((current) => acceptSavedConfig(current, nextConfig, normalized));
+        lastSavedConfig.current = JSON.stringify(normalized);
         setPath(response.path);
-        setRevision(response.revision);
-        revisionRef.current = response.revision;
-        setStatus(successStatus);
-        return true;
+        revision.current = response.revision;
+        reloadWarning.current = response.reload_warning ?? null;
+        const feedback = saveFeedback(successStatus, response.reload_warning);
+        setStatus(feedback.message);
+        return feedback.liveApplied;
       } catch (error) {
+        reloadWarning.current = null;
+        failedSave.current = JSON.stringify(nextConfig);
         setStatus(String(error));
         return false;
       } finally {
-        activeSave.current = null;
         setSaving(false);
-        const queued = queuedSave.current;
-        queuedSave.current = null;
-        if (queued) {
-          void persistConfig(queued.config, queued.status).then((result) => {
-            queued.resolves.forEach((resolve) => resolve(result));
-          });
-        }
       }
-    })();
-    activeSave.current = save;
-    return save;
+    });
+  }
+
+  function discardPendingChanges() {
+    if (!lastSavedConfig.current || !window.confirm("Discard pending editor changes and return to the last loaded or saved setup? Undo can restore these edits.")) return;
+    cancelAutosave();
+    setConfig(JSON.parse(lastSavedConfig.current));
+    failedSave.current = null;
+    setStatus("Pending changes discarded. Undo restores them.");
   }
 
   async function saveConfig(): Promise<boolean> {
-    return config ? persistConfig(config) : false;
-  }
-
-  function applyHistorySnapshot(serialized: string) {
-    applyingHistory.current = true;
-    setConfig(JSON.parse(serialized) as OverlayConfig);
-  }
-
-  function undoConfig() {
-    const previous = undoStack.current.pop();
-    if (!config || !previous) return;
-    redoStack.current = [...redoStack.current, JSON.stringify(config)];
-    applyHistorySnapshot(previous);
-    setHistoryVersion((version) => version + 1);
-  }
-
-  function redoConfig() {
-    const next = redoStack.current.pop();
-    if (!config || !next) return;
-    undoStack.current = [...undoStack.current, JSON.stringify(config)];
-    applyHistorySnapshot(next);
-    setHistoryVersion((version) => version + 1);
+    return currentConfig.current ? persistConfig(currentConfig.current) : false;
   }
 
   async function loadDefaultConfig() {
@@ -479,6 +531,34 @@ function App() {
     } catch (error) {
       setStatus(String(error));
     }
+  }
+
+  async function createSavedBackup() {
+    await configTasks.current.run(async () => {
+      setBackupBusy(true);
+      setBackupError(null);
+      try {
+        await invoke("create_config_backup", { expected_revision: revision.current });
+        await backupList.refresh();
+        setStatus("Saved configuration backed up");
+      } catch (error) { setBackupError(String(error)); }
+      finally { setBackupBusy(false); }
+    });
+  }
+
+  async function reviewBackup(id: string) {
+    if (configText.trim() && !window.confirm("Replace the TOML editor text with this backup? Saved settings will not change.")) return;
+    setBackupBusy(true);
+    setBackupError(null);
+    try {
+      const text = await invoke<string>("read_config_backup", { id });
+      importPreview.clear();
+      setConfigText(text);
+      setImportScope("full");
+      setActivePage("Advanced");
+      setStatus("Backup loaded into the TOML editor. Preview import to review its changes before applying.");
+    } catch (error) { setBackupError(String(error)); }
+    finally { setBackupBusy(false); }
   }
 
   async function exportConfigText() {
@@ -495,83 +575,87 @@ function App() {
   }
 
   async function importConfigText() {
+    if (!importPreview.config || importPreview.pending) { setStatus("Preview the current TOML before importing."); return; }
+    const reviewedRequest = readImportRequest(importSource);
     if (config && JSON.stringify(config) !== lastSavedConfig.current
-      && !window.confirm("Importing will replace your pending changes. Continue?")) {
+      && !window.confirm("Apply the reviewed import result, including pending editor changes? A backup of saved settings will be created first.")) {
       return;
     }
-    try {
-      const response = await invoke<LoadResponse>("import_config", {
-        text: configText,
-        expected_revision: revisionRef.current,
-      });
-      const normalized = normalizeUiConfig(response.config);
-      setConfig(normalized);
-      lastSavedConfig.current = JSON.stringify(normalized);
-      historyPrevious.current = JSON.stringify(normalized);
-      undoStack.current = [];
-      redoStack.current = [];
-      setHistoryVersion((version) => version + 1);
-      setPath(response.path);
-      setRevision(response.revision);
-      revisionRef.current = response.revision;
-      setStatus("Config imported");
-    } catch (error) {
-      setStatus(String(error));
-    }
+    cancelAutosave();
+    await configTasks.current.run(async () => {
+      setSaving(true);
+      setReplacingConfig(true);
+      try {
+        const response = await invoke<LoadResponse>("import_config_scoped", {
+          ...reviewedRequest,
+          expected_revision: revision.current,
+        });
+        const normalized = normalizeUiConfig(response.config);
+        lastSavedConfig.current = JSON.stringify(normalized);
+        replaceConfig(normalized);
+        setPath(response.path);
+        revision.current = response.revision;
+        reloadWarning.current = response.reload_warning ?? null;
+        setStatus(saveFeedback("Config imported", response.reload_warning).message);
+        setBackupError(null);
+        void backupList.refresh();
+        importPreview.clear();
+        failedSave.current = null;
+        setPauseAutosave(false);
+      } catch (error) {
+        setStatus(String(error));
+      } finally {
+        setReplacingConfig(false);
+        setSaving(false);
+      }
+    });
   }
 
   async function resetConfig() {
-    if (!window.confirm("Reset all settings to defaults? This cannot be undone.")) {
+    if (!window.confirm("Reset all settings to defaults? A backup of the saved configuration will be created first.")) {
       return;
     }
-    try {
-      const response = await invoke<LoadResponse>("reset_config");
-      const normalized = normalizeUiConfig(response.config);
-      setConfig(normalized);
-      lastSavedConfig.current = JSON.stringify(normalized);
-      setPath(response.path);
-      setRevision(response.revision);
-      revisionRef.current = response.revision;
-      setStatus("Config reset");
-    } catch (error) {
-      setStatus(String(error));
-    }
-  }
-
-  async function restoreLastGoodConfig() {
-    if (!window.confirm("Restore the last successfully saved configuration?")) {
-      return;
-    }
-    try {
-      const response = await invoke<LoadResponse>("restore_last_good_config", {
-        expected_revision: revisionRef.current,
-      });
-      const normalized = normalizeUiConfig(response.config);
-      setConfig(normalized);
-      lastSavedConfig.current = JSON.stringify(normalized);
-      historyPrevious.current = JSON.stringify(normalized);
-      undoStack.current = [];
-      redoStack.current = [];
-      setHistoryVersion((version) => version + 1);
-      setPath(response.path);
-      setRevision(response.revision);
-      revisionRef.current = response.revision;
-      setStatus("Last good configuration restored");
-    } catch (error) {
-      setStatus(String(error));
-    }
+    cancelAutosave();
+    await configTasks.current.run(async () => {
+      setSaving(true);
+      setReplacingConfig(true);
+      try {
+        const response = await invoke<LoadResponse>("reset_config", { expected_revision: revision.current });
+        const normalized = normalizeUiConfig(response.config);
+        lastSavedConfig.current = JSON.stringify(normalized);
+        replaceConfig(normalized);
+        setPath(response.path);
+        revision.current = response.revision;
+        reloadWarning.current = response.reload_warning ?? null;
+        setStatus(saveFeedback("Config reset", response.reload_warning).message);
+        setBackupError(null);
+        void backupList.refresh();
+        failedSave.current = null;
+        setPauseAutosave(false);
+      } catch (error) {
+        setStatus(String(error));
+      } finally {
+        setReplacingConfig(false);
+        setSaving(false);
+      }
+    });
   }
 
   async function startOverlay() {
     try {
       const saved = await saveConfig();
+      if (!saved) {
+        setStatus(reloadWarning.current ?? "Could not save settings. Resolve the save error before starting the overlay.");
+        return;
+      }
       await invoke("start_overlay");
+      invalidateHostState();
       const running = await refreshOverlayStatus();
       if (!running) {
         setStatus("HashOverlay did not become ready. Close any older HashOverlay process and try Start overlay again.");
         return;
       }
-      setStatus(saved ? "Overlay started" : "Overlay started with the last saved config; current changes were not saved");
+      setStatus("Overlay started");
     } catch (error) {
       setStatus(String(error));
     }
@@ -580,11 +664,20 @@ function App() {
   async function stopOverlay() {
     try {
       await invoke("stop_overlay");
+      invalidateHostState();
       await refreshOverlayStatus();
       setStatus("Overlay stop requested");
     } catch (error) {
       setStatus(String(error));
     }
+  }
+
+  async function loadDisplays() {
+    setLoadingDisplays(true);
+    setDisplayError(null);
+    try { setDisplays(parseDisplays(await invoke<unknown>("list_displays"))); }
+    catch (error) { setDisplayError(`Could not load connected displays: ${String(error)}. Use a workspace preset or enter its size manually.`); }
+    finally { setLoadingDisplays(false); }
   }
 
   async function loadWidgetCatalog() {
@@ -612,12 +705,9 @@ function App() {
       if (!current) {
         return current;
       }
-      const arranged = arrangeProfileLayout(currentProfile(current));
+      const arranged = arrangeProfileLayout(currentProfile(overlayPreviewConfig(current, activeOverlayId)));
       return {
         ...current,
-        window: { ...defaultConfigState.window, height: arranged.height },
-        layout: arranged.layout,
-        extra_widgets: arranged.widgets,
         overlays: current.overlays.map((overlay) => overlay.id === activeOverlayId
           ? {
               ...overlay,
@@ -635,7 +725,7 @@ function App() {
       if (!current) {
         return current;
       }
-      const arranged = arrangeProfileLayout(currentProfile(current));
+      const arranged = arrangeProfileLayout(currentProfile(overlayPreviewConfig(current, activeOverlayId)));
       const currentOverlay = current.overlays.find((overlay) => overlay.id === activeOverlayId);
       if (!currentOverlay) {
         return current;
@@ -682,36 +772,24 @@ function App() {
     await persistConfig(next, successStatus);
   }
 
+  function setFilteredWidgets(enabled: boolean) {
+    const ids = filteredWidgetCatalog.filter((widget) => widget.status !== "Unavailable in current LMU interface").map((widget) => widget.id);
+    setConfig((current) => current ? setCatalogWidgets(current, activeOverlayId, ids, enabled) : current);
+    setStatus(`${enabled ? "Enabled" : "Disabled"} matching available widgets on the selected surface`);
+  }
+
   function setCatalogWidget(id: string, enabled: boolean) {
-    const legacy = legacyWidgetById[id];
-    const surface = catalogSurfaceId(id);
-    setConfig((current) => {
-      if (!current) {
-        return current;
-      }
-      const overlays = current.overlays.map((overlay) => overlay.id === activeOverlayId
-        ? { ...overlay, widgets: enabled ? [...new Set([...overlay.widgets, surface])] : overlay.widgets.filter((widget) => widget !== surface) }
-        : overlay);
-      const usedElsewhere = overlayIdUsedByOtherLayer(overlays, activeOverlayId, surface);
-      let next = legacy
-        ? { ...current, widgets: { ...current.widgets, [legacy]: enabled || usedElsewhere } }
-        : current.extra_widgets[id]
-          ? { ...current, extra_widgets: { ...current.extra_widgets, [id]: { ...current.extra_widgets[id], enabled: enabled || usedElsewhere } } }
-          : current;
-      next = {
-        ...next,
-        overlays,
-      };
-      return next;
-    });
+    setConfig((current) => current ? setCatalogWidgets(current, activeOverlayId, [id], enabled) : current);
   }
 
   function addOverlayLayer() {
+    if (!currentConfig.current) return;
+    const id = nextOverlayId(currentConfig.current.overlays);
+    setActiveOverlayId(id);
     setConfig((current) => {
       if (!current) {
         return current;
       }
-      const id = nextOverlayId(current.overlays);
       const ordinal = overlayOrdinal(id);
       const layer: OverlayLayerConfig = {
         id,
@@ -721,7 +799,6 @@ function App() {
         widgets: ["coaching"],
         layout_overrides: {},
       };
-      setActiveOverlayId(id);
       return { ...current, overlays: [...current.overlays, layer] };
     });
     setStatus("New overlay added");
@@ -731,7 +808,9 @@ function App() {
     try {
       const response = await invoke<string>("toggle_overlay_edit_mode");
       const enabled = response === "edit_on";
+      invalidateHostState();
       setOverlayEditMode(enabled);
+      void refreshOverlayStatus();
       setStatus(enabled ? "Overlay edit mode enabled" : "Overlay edit mode disabled");
     } catch (error) {
       setStatus(String(error));
@@ -741,7 +820,9 @@ function App() {
   async function toggleOverlayVisibility() {
     try {
       const visible = await invoke<boolean>("toggle_overlay_visibility");
+      invalidateHostState();
       setOverlayVisible(visible);
+      void refreshOverlayStatus();
       setStatus(visible ? "Overlay shown" : "Overlay hidden");
     } catch (error) {
       setStatus(String(error));
@@ -749,11 +830,13 @@ function App() {
   }
 
   function duplicateOverlayLayer(id: string) {
+    if (!currentConfig.current?.overlays.some((overlay) => overlay.id === id)) return;
+    const nextId = nextOverlayId(currentConfig.current.overlays);
+    setActiveOverlayId(nextId);
     setConfig((current) => {
       if (!current) return current;
       const source = current.overlays.find((overlay) => overlay.id === id);
       if (!source) return current;
-      const nextId = nextOverlayId(current.overlays);
       const duplicate: OverlayLayerConfig = {
         ...source,
         id: nextId,
@@ -764,7 +847,6 @@ function App() {
           Object.entries(source.layout_overrides).map(([key, layout]) => [key, { ...layout }]),
         ),
       };
-      setActiveOverlayId(nextId);
       return { ...current, overlays: [...current.overlays, duplicate] };
     });
     setStatus("Overlay duplicated");
@@ -801,6 +883,8 @@ function App() {
         ...overlay,
         window: {
           ...overlay.window,
+          width: Math.min(overlay.window.width, workspace.width),
+          height: Math.min(overlay.window.height, workspace.height),
           x: Math.max(workspace.originX, Math.min(overlay.window.x, workspace.originX + workspace.width - overlay.window.width)),
           y: Math.max(workspace.originY, Math.min(overlay.window.y, workspace.originY + workspace.height - overlay.window.height)),
         },
@@ -811,7 +895,11 @@ function App() {
 
   function resetWorkspacePreference() {
     const safeDefault = workspacePresets[0][1];
-    window.localStorage.removeItem(workspaceStorageKey);
+    try {
+      window.localStorage.removeItem(workspaceStorageKey);
+    } catch {
+      // Reset the in-memory preference even when persistence is unavailable.
+    }
     setWorkspace(safeDefault);
     setStatus("Workspace reset");
   }
@@ -826,22 +914,24 @@ function App() {
         return current;
       }
       const overlays = current.overlays.filter((overlay) => overlay.id !== id);
-      setActiveOverlayId(overlays[0]?.id ?? "main");
       return { ...current, overlays };
     });
   }
 
   const widgetCategories = useMemo(
-    () => ["All", ...new Set(widgetCatalog.map((widget) => widget.category))],
+    () => ["All", ...[...new Set(widgetCatalog.map((widget) => widget.category))].sort((left, right) => left.localeCompare(right))],
     [widgetCatalog],
   );
   const filteredWidgetCatalog = useMemo(
     () => widgetCatalog.filter((widget) => {
       const matchesCategory = widgetCategory === "All" || widget.category === widgetCategory;
       const query = widgetSearch.trim().toLocaleLowerCase();
-      return matchesCategory && (!query || `${widget.name} ${widget.description}`.toLocaleLowerCase().includes(query));
+      const enabled = config ? catalogWidgetEnabled(config, activeOverlayId, widget.id) : false;
+      const matchesVisibility = widgetVisibility === "all" || (widgetVisibility === "enabled" ? enabled : !enabled);
+      const matchesAvailability = !availableWidgetsOnly || widget.status !== "Unavailable in current LMU interface";
+      return matchesCategory && matchesVisibility && matchesAvailability && matchesSearch(`${widget.id} ${widget.name} ${widget.description} ${widget.data_requirement} ${widget.category} ${widget.status}`, query);
     }),
-    [widgetCatalog, widgetCategory, widgetSearch],
+    [widgetCatalog, widgetCategory, widgetSearch, widgetVisibility, availableWidgetsOnly, config, activeOverlayId],
   );
   const activeOverlayConfig = useMemo(
     () => config ? overlayPreviewConfig(config, activeOverlayId) : null,
@@ -854,7 +944,7 @@ function App() {
   const availableLayoutEntries = useMemo(() => activeOverlayConfig ? layoutEntries(activeOverlayConfig) : [], [activeOverlayConfig]);
   const filteredLayoutEntries = useMemo(() => {
     const query = layoutSearch.trim().toLocaleLowerCase();
-    return availableLayoutEntries.filter((entry) => !query || entry.label.toLocaleLowerCase().includes(query));
+    return availableLayoutEntries.filter((entry) => matchesSearch(`${entry.key} ${entry.label}`, query));
   }, [availableLayoutEntries, layoutSearch]);
 
   useEffect(() => {
@@ -862,6 +952,26 @@ function App() {
       setSelectedLayout(availableLayoutEntries[0]?.key ?? "telemetry");
     }
   }, [availableLayoutEntries, selectedLayout]);
+
+  const diskComparison = useMemo(() => {
+    if (!config || !diskInspection.result || !lastSavedConfig.current) return null;
+    try { return compareConfiguration(JSON.parse(lastSavedConfig.current), config, normalizeUiConfig(diskInspection.result.config)); }
+    catch { return null; }
+  }, [config, diskInspection.result]);
+
+  const pendingChanges = useMemo(() => {
+    if (!config || !lastSavedConfig.current) return { total: 0, items: [] };
+    try { return configurationChanges(JSON.parse(lastSavedConfig.current), config, 20); }
+    catch { return { total: 0, items: [] }; }
+  }, [config, saving, path]);
+
+  const importChanges = useMemo(() => config && importPreview.config
+    ? configurationChanges(config, normalizeUiConfig(importPreview.config)) : null,
+    [config, importPreview.config]);
+
+  const filteredPresets = useMemo(() => config?.presets.custom
+    .map((preset, index) => ({ preset, index }))
+    .filter(({ preset }) => matchesSearch(preset.name, presetSearch)) ?? [], [config, presetSearch]);
 
   const activePreset = useMemo(() => {
     if (!config) {
@@ -871,21 +981,39 @@ function App() {
     return presetNames.find((name) => profilesMatch(profile, config.presets[name]));
   }, [config]);
 
+  const activeCustomPreset = useMemo(() => {
+    if (!config) return -1;
+    const profile = currentProfile(overlayPreviewConfig(config, activeOverlayId));
+    return config.presets.custom.findIndex((preset) => profilesMatch(profile, preset.profile));
+  }, [config, activeOverlayId]);
+
   if (!config) {
     return (
-      <main className="shell loading">
+      <main className="shell loading" role="status" aria-live="polite">
         <Activity size={20} />
         <span>{status}</span>
+        <button className="secondaryButton" onClick={() => void loadConfig()}>Retry loading config</button>
       </main>
     );
   }
 
+  if (recovery) return (
+    <main className="shell loading" aria-busy={replacingConfig}>
+      <section className="recoveryBanner" aria-label="Recover unsaved settings">
+        <strong>Unsaved settings from {new Date(recovery.draft.savedAt).toLocaleString()}</strong>
+        <p>{recovery.conflict ? "The configuration file has changed since this draft was created. Restoring will replace the current editor settings." : "A previous editing session left a local draft. Review it before continuing."}</p>
+        <div className="buttonRow"><button className="primaryButton" disabled={replacingConfig} onClick={() => void restoreRecovery()}>Restore draft for review</button>
+        <button className="secondaryButton" disabled={replacingConfig} onClick={() => { setRecoveryError(draftStore.current.clear()); setRecovery(null); setStatus("Local draft discarded; configuration file kept"); }}>Discard draft</button></div>
+        {recoveryError && <p role="status">{recoveryError}</p>}
+      </section>
+    </main>
+  );
+
   const statusNeedsAttention = /could not|did not|failed|error|conflict|invalid/i.test(status);
   const hasPendingChanges = JSON.stringify(config) !== lastSavedConfig.current;
-  void historyVersion;
 
   return (
-    <main className="shell">
+    <main className="shell" aria-busy={replacingConfig} ref={(element) => { if (element) element.inert = replacingConfig; }}>
       <header className="topbar">
         <div className="brandBlock">
           <div className="brandMark" aria-hidden="true"><span>HO</span><span>01</span></div>
@@ -895,47 +1023,51 @@ function App() {
           </div>
         </div>
         <div className="topbarRight">
-          <div className={`statusPill ${overlayRunning ? "live" : ""} ${overlayRunning && !overlayVisible ? "hiddenState" : ""} ${!overlayRunning && statusNeedsAttention ? "error" : ""}`} title={status} aria-live="polite">
+          <div className={`statusPill ${overlayRunning ? "live" : ""} ${overlayRunning && !overlayVisible ? "hiddenState" : ""} ${hostState.state === "unreachable" || (!overlayRunning && statusNeedsAttention) ? "error" : ""}`} title={hostState.error ?? status} aria-live="polite">
             <span className="statusDot" />
-            {overlayRunning ? overlayVisible ? "Overlay live" : "Overlay hidden" : statusNeedsAttention ? "Start needs attention" : "Overlay stopped"}
+            {hostState.state === "checking" ? "Checking overlay host" : hostState.state === "unreachable" ? "Host not responding" : overlayRunning ? overlayVisible ? "Overlay live" : "Overlay hidden" : "Overlay stopped"}
           </div>
+          {hostState.error && <p className="runtimeNotice" role="status">{hostState.error}</p>}
           {!overlayRunning && statusNeedsAttention && <p className="runtimeNotice" role="alert">{status}</p>}
           <div className="actions">
-          <button className="iconButton" title="Open config folder" onClick={openConfigFolder}>
+          <button className="iconButton" aria-label="Open config folder" title="Open config folder" onClick={openConfigFolder}>
             <FolderOpen size={18} />
           </button>
-          <button className="iconButton" title={hasPendingChanges ? "Reload config and discard pending changes" : "Reload config"} onClick={() => void loadConfig()}>
+          <button className="iconButton" disabled={saving} aria-label={hasPendingChanges ? "Reload config and discard pending changes" : "Reload config"} title={hasPendingChanges ? "Reload config and discard pending changes" : "Reload config"} onClick={() => void loadConfig()}>
             <RotateCcw size={18} />
-          </button>
-          <button className="iconButton" title="Undo (Ctrl+Z)" onClick={undoConfig} disabled={undoStack.current.length === 0}>
-            <Undo2 size={18} />
-          </button>
-          <button className="iconButton" title="Redo (Ctrl+Y)" onClick={redoConfig} disabled={redoStack.current.length === 0}>
-            <Redo2 size={18} />
           </button>
           <button className="primaryButton" onClick={startOverlay} disabled={saving}>
             <Play size={18} />
             Start overlay
           </button>
-          <button className="dangerButton" onClick={stopOverlay} disabled={!overlayRunning}>
+          <button className="dangerButton" onClick={stopOverlay} disabled={!overlayRunning && hostState.state !== "unreachable"}>
             <Square size={16} />
             Stop overlay
           </button>
-          <button className={`secondaryButton ${overlayEditMode ? "active" : ""}`} onClick={() => void toggleOverlayEditMode()} disabled={!overlayRunning}>
+          <button aria-pressed={overlayEditMode} className={`secondaryButton ${overlayEditMode ? "active" : ""}`} onClick={() => void toggleOverlayEditMode()} disabled={!overlayRunning}>
             {overlayEditMode ? "Exit edit mode" : "Edit overlay"}
           </button>
           <button className="secondaryButton" onClick={() => void toggleOverlayVisibility()} disabled={!overlayRunning}>
             {overlayVisible ? "Hide overlay" : "Show overlay"}
           </button>
+          <div className="historyActions" role="group" aria-label="Edit history">
+            <button className="secondaryButton" title="Undo the last edit (Ctrl+Z)" aria-keyshortcuts="Control+Z Meta+Z" onClick={undo} disabled={saving || replacingConfig || editingGesture || !canUndo}><Undo2 size={16} /> Undo</button>
+            <button className="secondaryButton" title="Redo the last undone edit (Ctrl+Y or Ctrl+Shift+Z)" aria-keyshortcuts="Control+Y Control+Shift+Z Meta+Shift+Z" onClick={redo} disabled={saving || replacingConfig || editingGesture || !canRedo}><Redo2 size={16} /> Redo</button>
+          </div>
           <button className="primaryButton" onClick={saveConfig} disabled={saving}>
             <Save size={18} />
-            {saving ? "Saving" : "Save (Ctrl+S)"}
+            {saving ? "Saving" : "Save"}
           </button>
           <span className={`saveState ${saving ? "saving" : hasPendingChanges ? "pending" : "saved"}`} aria-live="polite">
-            {saving ? "Saving changes" : hasPendingChanges ? "Changes pending" : "Auto-saved"}
+            {saving ? "Saving changes" : hasPendingChanges && failedSave.current === JSON.stringify(config) ? "Save failed. Press Save to retry." : hasPendingChanges ? "Changes pending" : "Auto-saved"}
           </span>
           </div>
         </div>
+
+      {!savePreferences.autosave && <p className="recoveryWarning saveModeNotice" role="status">Manual saving is on. Choose Save to apply pending edits.</p>}
+      {pauseAutosave && <p className="recoveryWarning" role="status">Recovered draft: automatic saving is paused. Review your settings, then choose Save to apply them.</p>}
+      {recoveryError && <p className="recoveryWarning" role="status">{recoveryError}</p>}
+
       </header>
 
       <section className="sceneBar">
@@ -946,6 +1078,7 @@ function App() {
           {presetNames.map((name) => (
             <button
               key={name}
+              aria-pressed={activePreset === name}
               className={activePreset === name ? "selected" : ""}
               onClick={() => void applyPreset(name)}
               disabled={saving}
@@ -954,7 +1087,7 @@ function App() {
             </button>
           ))}
           {config.presets.custom.map((preset, index) => (
-            <button key={`custom-${index}`} className="customScene" onClick={() => void applyCustomPresetAndSave(index)} disabled={saving}>
+            <button key={`custom-${index}`} className={`customScene ${activeCustomPreset === index ? "selected" : ""}`} aria-pressed={activeCustomPreset === index} onClick={() => void applyCustomPresetAndSave(index)} disabled={saving}>
               {preset.name || `Custom ${index + 1}`}
             </button>
           ))}
@@ -967,7 +1100,7 @@ function App() {
         </div>
         <div className="layerChoices">
           {config.overlays.map((overlay) => (
-            <button key={overlay.id} className={activeOverlayId === overlay.id ? "selected" : ""} onClick={() => setActiveOverlayId(overlay.id)}>
+            <button key={overlay.id} aria-pressed={activeOverlayId === overlay.id} className={activeOverlayId === overlay.id ? "selected" : ""} onClick={() => setActiveOverlayId(overlay.id)}>
               <span>{overlay.name}</span>
               <small>{overlay.enabled ? "ON" : "OFF"} · {overlay.widgets.length} widgets · {overlay.window.x},{overlay.window.y} · {overlay.window.width}×{overlay.window.height}</small>
             </button>
@@ -1015,30 +1148,38 @@ function App() {
         <p className="stripHint">Pick a surface, then set its layout and live data modules.</p>
       </section>
 
-      <nav className="tabs">
+      <nav className="tabs" aria-label="Settings pages">
         {pages.map((page) => (
-          <button key={page} className={activePage === page ? "selected" : ""} onClick={() => setActivePage(page)}>
+          <button key={page} aria-current={activePage === page ? "page" : undefined} className={activePage === page ? "selected" : ""} onClick={() => setActivePage(page)}>
             {page}
           </button>
         ))}
       </nav>
 
-      <div className="grid">
+      <fieldset className="grid settingsFields" disabled={replacingConfig || backupBusy} aria-label="Overlay configuration">
         {showPanel(activePage, "Dashboard", "Layout") && <section className="layoutStudio">
           <Section icon={<Activity />} title="Live Preview">
             <p className="previewHint">Select a surface on the screen map, drag its window to place it, then arrange its widgets below.</p>
+            <DisplayWorkspacePicker onFitSelected={() => {
+              setConfig((current) => current ? { ...current, overlays: current.overlays.map((overlay) => overlay.id === activeOverlayId ? { ...overlay, window: fitWindowToWorkspace(overlay.window, workspace) } : overlay) } : current);
+              setStatus("Selected surface fitted to the editor workspace");
+            }} loading={loadingDisplays} error={displayError} onRefresh={() => void loadDisplays()} displays={displays} workspace={workspace} onChange={setWorkspace} />
             <SurfaceMap
+              onEditStart={beginEdit}
+              onEditEnd={endEdit}
               config={config}
               selected={activeOverlayId}
               onSelect={setActiveOverlayId}
               workspace={workspace}
-              onWorkspaceChange={setWorkspace}
+              onWorkspaceChange={(next) => setWorkspace(restoreWorkspace(JSON.stringify(next), workspacePresets[0][1]))}
               onFitToWorkspace={fitOverlaysToWorkspace}
               onCenterSelected={() => alignOverlay(activeOverlayId, "center")}
               onResetWorkspace={resetWorkspacePreference}
               onMove={(id, x, y) => setOverlayPosition(config, setConfig, id, x, y)}
             />
             <OverlayPreview
+              onEditStart={beginEdit}
+              onEditEnd={endEdit}
               config={activeOverlayConfig ?? config}
               selected={selectedLayout}
               onSelect={setSelectedLayout}
@@ -1049,26 +1190,36 @@ function App() {
           <aside className="layoutInspector">
             <Section icon={<LayoutGrid />} title="Overlay Window">
               <p className="previewHint">This is the real screen position of the selected surface. Set it here, or use F10 in-game for direct adjustment.</p>
-              <button className="secondaryButton geometryCopyButton" onClick={() => {
+              <button className="secondaryButton geometryCopyButton" onClick={async () => {
                 const windowConfig = (activeOverlayConfig ?? config).window;
-                void copyTextToClipboard(`x=${windowConfig.x}, y=${windowConfig.y}, width=${windowConfig.width}, height=${windowConfig.height}`).then((copied) => {
-                  setCopiedWindowGeometry(copied);
-                  window.setTimeout(() => setCopiedWindowGeometry(false), 1400);
-                  setStatus(copied ? "Window geometry copied" : "Could not copy window geometry");
-                });
+                const copied = await copyGeometryToClipboard(`x=${windowConfig.x}, y=${windowConfig.y}, width=${windowConfig.width}, height=${windowConfig.height}`);
+                setCopiedWindowGeometry(copied);
+                if (copiedWindowTimer.current !== null) window.clearTimeout(copiedWindowTimer.current);
+                copiedWindowTimer.current = window.setTimeout(() => setCopiedWindowGeometry(false), 1400);
+                setStatus(copied ? "Window geometry copied" : "Could not copy window geometry. Clipboard access is unavailable.");
               }}>{copiedWindowGeometry ? "Copied" : "Copy window geometry"}</button>
+              <button className="secondaryButton" disabled={availableLayoutEntries.length === 0} onClick={() => {
+                setConfig((current) => {
+                  if (!current) return current;
+                  const view = overlayPreviewConfig(current, activeOverlayId);
+                  const fitted = fitWindowToWidgets(view.window, layoutEntries(view).map((entry) => entry.layout));
+                  return { ...current, overlays: current.overlays.map((overlay) => overlay.id === activeOverlayId ? { ...overlay, window: fitted } : overlay) };
+                });
+                setStatus("Selected surface resized to fit its visible widgets");
+              }}>Fit window to widgets</button>
               <div className="windowPositionFields">
                 <NumberField label="Screen X" value={(activeOverlayConfig ?? config).window.x} onChange={(value) => setOverlayWindow(config, setConfig, activeOverlayId, "x", value)} />
                 <NumberField label="Screen Y" value={(activeOverlayConfig ?? config).window.y} onChange={(value) => setOverlayWindow(config, setConfig, activeOverlayId, "y", value)} />
               </div>
-              <NumberField label="Width" value={(activeOverlayConfig ?? config).window.width} onChange={(value) => setOverlayWindow(config, setConfig, activeOverlayId, "width", value)} />
-              <NumberField label="Height" value={(activeOverlayConfig ?? config).window.height} onChange={(value) => setOverlayWindow(config, setConfig, activeOverlayId, "height", value)} />
+              <NumberField label="Width" min={280} max={1200} value={(activeOverlayConfig ?? config).window.width} onChange={(value) => setOverlayWindow(config, setConfig, activeOverlayId, "width", value)} />
+              <NumberField label="Height" min={140} max={800} value={(activeOverlayConfig ?? config).window.height} onChange={(value) => setOverlayWindow(config, setConfig, activeOverlayId, "height", value)} />
               <RangeField label="Scale" min={0.65} max={1.75} step={0.05} value={config.style.scale} onChange={(value) => setStyle(config, setConfig, "scale", value)} />
               <RangeField label="Opacity" min={32} max={255} step={1} value={config.style.opacity} onChange={(value) => setStyle(config, setConfig, "opacity", value)} />
             </Section>
             <Section icon={<Magnet />} title="Selected Widget">
           <div className="layoutPickerHeader">
             <input
+              type="search"
               value={layoutSearch}
               onChange={(event) => setLayoutSearch(event.target.value)}
               placeholder="Find widget..."
@@ -1077,8 +1228,9 @@ function App() {
             <span>{filteredLayoutEntries.length}/{availableLayoutEntries.length}</span>
           </div>
           <div className="segmented">
+            {filteredLayoutEntries.length === 0 && <p className="previewHint">No visible widgets match. Clear the search or enable widgets on this surface.</p>}
             {filteredLayoutEntries.map(({ key, label }) => (
-              <button key={key} className={selectedLayout === key ? "selected" : ""} onClick={() => setSelectedLayout(key)}>
+              <button key={key} aria-pressed={selectedLayout === key} className={selectedLayout === key ? "selected" : ""} onClick={() => setSelectedLayout(key)}>
                 {label}
               </button>
             ))}
@@ -1130,7 +1282,11 @@ function App() {
             </div>
             <p>Drag the widget in the preview or use the shortcuts below to place it precisely.</p>
           </div>
+          <WidgetTools clipboard={layoutClipboard} onCopy={(value) => { setLayoutClipboard({ ...value, source: `${activeOverlay?.name ?? activeOverlayId} / ${value.source}` }); setStatus("Widget layout copied inside Settings"); }} selected={selectedLayout} entries={availableLayoutEntries} window={(activeOverlayConfig ?? config).window} locked={config.layout.lock_all}
+            onReplace={(layout) => setConfig((current) => current ? updateOverlayLayoutSelection(current, activeOverlayId, selectedLayout, layout) : current)} />
           <WidgetLayoutFields
+            key={selectedLayout}
+            lockAll={config.layout.lock_all}
             layout={layoutForSelection(activeOverlayConfig ?? config, selectedLayout)}
             defaultLayout={layoutForSelection(defaultConfigState ?? activeOverlayConfig ?? config, selectedLayout)}
             windowWidth={(activeOverlayConfig ?? config).window.width}
@@ -1162,9 +1318,9 @@ function App() {
 
         {showPanel(activePage, "Dashboard", "Performance") && <Section icon={<Gauge />} title="Performance">
           <Segmented value={config.performance.mode} options={performanceModes} onChange={(value) => setPerformance(config, setConfig, value)} />
-          <NumberField label="Render FPS" value={config.window.refresh_hz} onChange={(value) => setPerformanceWindow(config, setConfig, "refresh_hz", value)} />
-          <NumberField label="Sample ms" value={config.window.sample_ms} onChange={(value) => setPerformanceWindow(config, setConfig, "sample_ms", value)} />
-          <NumberField label="History samples" value={config.window.history_samples} onChange={(value) => setPerformanceWindow(config, setConfig, "history_samples", value)} />
+          <NumberField label="Render FPS" min={15} max={144} value={config.window.refresh_hz} onChange={(value) => setPerformanceWindow(config, setConfig, "refresh_hz", value)} />
+          <NumberField label="Sample ms" min={5} max={250} value={config.window.sample_ms} onChange={(value) => setPerformanceWindow(config, setConfig, "sample_ms", value)} />
+          <NumberField label="History samples" min={16} max={900} value={config.window.history_samples} onChange={(value) => setPerformanceWindow(config, setConfig, "history_samples", value)} />
           <RangeField label="Line thickness" min={1} max={8} step={1} value={config.style.line_thickness} onChange={(value) => setStyle(config, setConfig, "line_thickness", value)} />
         </Section>}
 
@@ -1209,20 +1365,26 @@ function App() {
             ))}
           </div>
           <div className="widgetBrowser">
-            <input value={widgetSearch} placeholder="Search widgets" onChange={(event) => setWidgetSearch(event.target.value)} />
+            <input type="search" aria-label="Search widgets" value={widgetSearch} placeholder="Search widgets" onChange={(event) => setWidgetSearch(event.target.value)} />
             <div className="segmented">
               {widgetCategories.map((category) => (
-                <button key={category} className={widgetCategory === category ? "selected" : ""} onClick={() => setWidgetCategory(category)}>{category}</button>
+                <button key={category} aria-pressed={widgetCategory === category} className={widgetCategory === category ? "selected" : ""} onClick={() => setWidgetCategory(category)}>{category}</button>
               ))}
             </div>
+            <div className="segmented" role="group" aria-label="Widget visibility on selected surface">
+              {[["all", "All widgets"], ["enabled", "Enabled here"], ["disabled", "Disabled here"]].map(([value, label]) => <button key={value} aria-pressed={widgetVisibility === value} className={widgetVisibility === value ? "selected" : ""} onClick={() => setWidgetVisibility(value)}>{label}</button>)}
+            </div>
+            <label className="toggle"><input type="checkbox" checked={availableWidgetsOnly} onChange={(event) => setAvailableWidgetsOnly(event.target.checked)} /><span>Hide widgets unavailable in LMU</span></label>
+            {(widgetSearch || widgetCategory !== "All" || widgetVisibility !== "all" || availableWidgetsOnly) && <button className="secondaryButton" onClick={() => { setWidgetSearch(""); setWidgetCategory("All"); setWidgetVisibility("all"); setAvailableWidgetsOnly(false); }}>Clear filters</button>}
+            {widgetCatalog.length === 0 && <button className="secondaryButton" onClick={() => void loadWidgetCatalog()}>Retry loading widgets</button>}
+            <p className="catalogSummary" role="status">{filteredWidgetCatalog.length} of {widgetCatalog.length} widgets; {config ? widgetCatalog.filter((widget) => catalogWidgetEnabled(config, activeOverlayId, widget.id)).length : 0} enabled on this surface</p>
+            <div className="buttonRow">
+              <button className="secondaryButton" disabled={saving || !filteredWidgetCatalog.some((widget) => widget.status !== "Unavailable in current LMU interface")} onClick={() => setFilteredWidgets(true)}>Enable matching</button>
+              <button className="secondaryButton" disabled={saving || !filteredWidgetCatalog.some((widget) => widget.status !== "Unavailable in current LMU interface")} onClick={() => setFilteredWidgets(false)}>Disable matching</button>
+            </div>
+            {filteredWidgetCatalog.length === 0 && <p className="previewHint">No widgets match. Clear filters or change the search, category or visibility.</p>}
             {filteredWidgetCatalog.map((widget) => {
-              const legacy = legacyWidgetById[widget.id];
-              const activeOverlay = config.overlays.find((overlay) => overlay.id === activeOverlayId);
-              const surface = catalogSurfaceId(widget.id);
-              const globallyEnabled = legacy ? activeLegacyWidgetEnabled(config, activeOverlayId, legacy) : config.extra_widgets[widget.id]?.enabled ?? false;
-              const enabled = activeOverlay
-                ? activeOverlay.widgets.includes(surface) && globallyEnabled
-                : globallyEnabled;
+              const enabled = catalogWidgetEnabled(config, activeOverlayId, widget.id);
               return (
                 <label className="widgetCatalogRow" key={widget.id}>
                   <input type="checkbox" checked={enabled} disabled={widget.status === "Unavailable in current LMU interface"} onChange={(event) => setCatalogWidget(widget.id, event.target.checked)} />
@@ -1258,6 +1420,7 @@ function App() {
         </Section>}
 
         {showPanel(activePage, "Dashboard", "Hotkeys") && <Section icon={<Activity />} title="Hotkeys">
+          <p className="previewHint">Use F1–F12 with Ctrl, Shift or Alt. Tab moves to the next field; Escape keeps the current shortcut.</p>
           <HotkeyField label="Show or hide overlay" value={config.hotkeys.toggle_overlay} conflict={hasHotkeyConflict(config.hotkeys, "toggle_overlay")} onChange={(value) => setHotkey(config, setConfig, "toggle_overlay", value)} />
           <HotkeyField label="Edit mode" value={config.hotkeys.edit_mode} conflict={hasHotkeyConflict(config.hotkeys, "edit_mode")} onChange={(value) => setHotkey(config, setConfig, "edit_mode", value)} />
           <HotkeyField label="Toggle coaching" value={config.hotkeys.toggle_coaching} conflict={hasHotkeyConflict(config.hotkeys, "toggle_coaching")} onChange={(value) => setHotkey(config, setConfig, "toggle_coaching", value)} />
@@ -1265,24 +1428,38 @@ function App() {
         </Section>}
 
         {showPanel(activePage, "Dashboard", "Presets") && <Section icon={<Plus />} title="Custom Presets">
-          <button className="primaryButton wide" onClick={() => void saveCustomPreset(addCustomPreset(config), "Custom preset created")} disabled={saving}>
+          <button className="primaryButton wide" onClick={() => void saveCustomPreset(addCustomPreset(config, currentProfile(overlayPreviewConfig(config, activeOverlayId))), "Custom preset created")} disabled={saving || config.presets.custom.length >= CUSTOM_PRESET_LIMIT}>
             <Plus size={18} />
             New from current
           </button>
+          <p className="sectionNote">{config.presets.custom.length} of {CUSTOM_PRESET_LIMIT} saved presets. Delete a preset to free space when the list is full.</p>
+          <input type="search" className="presetSearch" aria-label="Search saved presets" placeholder="Search saved presets" value={presetSearch} onChange={(event) => setPresetSearch(event.target.value)} />
+          <p className="catalogSummary" role="status">{filteredPresets.length} matching saved presets</p>
+          {config.presets.custom.length === 0 && <p className="previewHint">Save your current setup to reuse its widgets, appearance and timing settings.</p>}
+          {config.presets.custom.length > 0 && filteredPresets.length === 0 && <div className="buttonRow"><p className="previewHint">No saved presets match this search.</p><button className="secondaryButton" onClick={() => setPresetSearch("")}>Clear preset search</button></div>}
           <div className="presetList">
-            {config.presets.custom.map((preset, index) => (
-              <div className="presetItem" key={`${preset.name}-${index}`}>
+            {filteredPresets.map(({ preset, index }) => (
+              <div className="presetItem" key={index} data-active={activeCustomPreset === index}>
                 <input
+                  disabled={saving}
+                  maxLength={160}
+                  aria-label={`Preset ${index + 1} name`}
                   value={preset.name}
                   onChange={(event) => setConfig(renameCustomPreset(config, index, event.target.value))}
+                  onBlur={(event) => setConfig(renameCustomPreset(config, index, normalizePresetName(event.target.value, `Custom ${index + 1}`)))}
                 />
                 <button title="Apply preset" onClick={() => void applyCustomPresetAndSave(index)} disabled={saving}>
                   Apply
                 </button>
-                <button title="Save current into preset" onClick={() => void saveCustomPreset(saveCurrentIntoCustomPreset(config, index), "Custom preset updated")} disabled={saving}>
+                <button aria-label={`Save current into ${preset.name}`} title="Save current into preset" onClick={() => { if (window.confirm(`Replace the saved settings in “${preset.name}” with the current setup?`)) void saveCustomPreset(saveCurrentIntoCustomPreset(config, index, currentProfile(overlayPreviewConfig(config, activeOverlayId))), "Custom preset updated"); }} disabled={saving}>
                   <Save size={16} />
                 </button>
-                <button title="Delete preset" onClick={() => void saveCustomPreset(deleteCustomPreset(config, index), "Custom preset deleted")} disabled={saving}>
+                <button aria-label={`Move ${preset.name} up`} title="Move preset up" disabled={saving || index === 0} onClick={() => void saveCustomPreset(moveCustomPreset(config, index, -1), "Preset moved up")}><ArrowUp size={16} /></button>
+                <button aria-label={`Move ${preset.name} down`} title="Move preset down" disabled={saving || index === config.presets.custom.length - 1} onClick={() => void saveCustomPreset(moveCustomPreset(config, index, 1), "Preset moved down")}><ArrowDown size={16} /></button>
+                <button aria-label={`Duplicate ${preset.name}`} title="Duplicate preset" disabled={saving || config.presets.custom.length >= CUSTOM_PRESET_LIMIT} onClick={() => void saveCustomPreset(duplicateCustomPreset(config, index), "Preset duplicated")}>
+                  <Copy size={16} />
+                </button>
+                <button aria-label={`Delete ${preset.name}`} title="Delete preset" onClick={() => { if (window.confirm(`Delete preset “${preset.name}”?`)) void saveCustomPreset(deleteCustomPreset(config, index), "Custom preset deleted"); }} disabled={saving}>
                   <Trash2 size={16} />
                 </button>
               </div>
@@ -1290,42 +1467,118 @@ function App() {
           </div>
         </Section>}
 
+        {showPanel(activePage, "Advanced", "Advanced") && <Section icon={<Copy />} title="Compare Saved File">
+          <p className="previewHint">Read the current file without saving, updating the editor revision or contacting the overlay. Refresh after external changes.</p>
+          <button className="secondaryButton" disabled={saving || diskInspection.pending} onClick={() => void diskInspection.inspect()}>{diskInspection.pending ? "Reading saved file…" : "Compare editor with saved file"}</button>
+          <button className="secondaryButton" disabled={saving || replacingConfig} onClick={() => void loadConfig()}>Reload saved file</button>
+          <p className="previewHint">Comparison never accepts a newer revision or retries a failed save. Reloading uses the existing discard confirmation when editor changes are pending.</p>
+          {diskInspection.error && <p className="inlineError" role="alert">{diskInspection.error}</p>}
+          {diskInspection.result && <p role="status">{diskInspection.result.revision === revision.current ? "Saved revision matches the editor baseline." : "The saved file revision changed externally. Reload before saving, even when setting values match."}</p>}
+          {diskInspection.result && <button className="secondaryButton" onClick={async () => {
+            const snapshot = diskInspection.result;
+            if (!snapshot) return;
+            const copied = await copyGeometryToClipboard(snapshot.text);
+            setStatus(copied ? "Saved TOML copied without changing editor settings" : "Could not copy saved TOML. Load it into the import editor to copy manually.");
+          }}>Copy saved TOML</button>}
+          {diskInspection.result && <button className="secondaryButton" onClick={() => {
+            if (configText.trim() && !window.confirm("Replace the TOML editor text with the inspected saved file? Configuration edits will remain unchanged.")) return;
+            importPreview.clear();
+            const snapshot = diskInspection.result;
+            if (!snapshot) return;
+            setConfigText(snapshot.text);
+            setImportScope("full");
+            setStatus("Saved TOML loaded for import review. Preview it before applying. Reload first if the saved revision changed externally.");
+          }}>Review saved TOML as import</button>}
+          {diskComparison && <div className="importReview">
+            <p role="status">{diskComparison.localCount} editor changes; {diskComparison.externalCount} external changes; {diskComparison.conflictCount} potentially conflicting paths.</p>
+            {diskComparison.conflicts.length > 0 && <details><summary>Review overlapping changes</summary><ul className="conflictPaths">{diskComparison.conflicts.map((conflict) => <li key={conflict.path}><strong>{conflict.path}</strong><span>Editor: {formatChangeValue(conflict.editor)}</span><span>Saved: {formatChangeValue(conflict.saved)}</span></li>)}</ul></details>}
+            <div className="importChangesScroll" tabIndex={0} role="region" aria-label="Editor versus saved file"><table>
+              <thead><tr><th scope="col">Setting</th><th scope="col">Editor</th><th scope="col">Saved file</th></tr></thead>
+              <tbody>{diskComparison.differences.items.map((change) => <tr key={change.path}><th scope="row">{change.path}</th><td>{formatChangeValue(change.before)}</td><td>{formatChangeValue(change.after)}</td></tr>)}</tbody>
+            </table></div>
+            <p>{diskComparison.differences.total === 0 ? "The saved file matches the editor." : `Showing ${diskComparison.differences.items.length} of ${diskComparison.differences.total} differences.`}</p>
+          </div>}
+        </Section>}
+
+        {showPanel(activePage, "Advanced", "Advanced") && <Section icon={<Save />} title="Saving Changes">
+          <label className="toggle"><input type="checkbox" checked={savePreferences.autosave} onChange={(event) => setSavePreferences({ version: 1, autosave: event.target.checked })} /><span>Save changes automatically</span></label>
+          <p className="previewHint">{savePreferences.autosave ? "Edits save after a short pause. Turn this off to review changes before saving." : "Manual saving: edits stay in the editor until Save. Explicit preset, import and reset actions still apply their changes."}</p>
+          <div className="buttonRow">
+            <button className="primaryButton" disabled={saving || pendingChanges.total === 0} onClick={() => void saveConfig()}>Save pending changes</button>
+            <button className="secondaryButton" disabled={saving || editingGesture || pendingChanges.total === 0} onClick={discardPendingChanges}>Discard pending changes</button>
+          </div>
+          <details className="pendingChanges">
+            <summary>{pendingChanges.total === 0 ? "No pending changes" : `${pendingChanges.total} pending changes`}</summary>
+            <ul>{pendingChanges.items.map((change) => <li key={change.path}><strong>{change.path}</strong><span>{formatChangeValue(change.before)} → {formatChangeValue(change.after)}</span></li>)}</ul>
+            {pendingChanges.total > pendingChanges.items.length && <p className="previewHint">Showing the first {pendingChanges.items.length} changes.</p>}
+          </details>
+          {savePreferenceError && <p className="inlineError" role="status">{savePreferenceError}</p>}
+        </Section>}
+
+        {showPanel(activePage, "Advanced", "Advanced") && <Section icon={<Save />} title="Configuration Backups">
+          <ConfigBackups items={backupList.items} loading={backupList.loading} busy={saving || backupBusy} error={backupError ?? backupList.error}
+            onCreate={() => void createSavedBackup()} onRefresh={() => { setBackupError(null); void backupList.refresh(); }} onReview={(id) => void reviewBackup(id)} />
+        </Section>}
+
         {showPanel(activePage, "Advanced", "Advanced") && <Section icon={<Save />} title="Import and Export">
           <div className="buttonRow">
             <button className="primaryButton" onClick={exportConfigText}>
               Export
             </button>
-            <button className="primaryButton" onClick={importConfigText} disabled={!configText.trim()}>
-              Import
+            <button className="secondaryButton" onClick={() => void importPreview.review()} disabled={saving || importPreview.pending || !configText.trim()}>
+              {importPreview.pending ? "Checking TOML…" : "Preview import"}
+            </button>
+            <button className="primaryButton" onClick={importConfigText} disabled={saving || !importPreview.config || importPreview.pending || importChanges?.total === 0}>
+              Apply reviewed import
             </button>
             <button className="secondaryButton" onClick={() => setConfigText("")} disabled={!configText}>
               Clear text
             </button>
-            <button className="primaryButton" onClick={resetLayout} disabled={!defaultConfigState}>
+            <button className="secondaryButton" disabled={!configText} onClick={async () => {
+              const copied = await copyGeometryToClipboard(configText);
+              setStatus(copied ? "Configuration TOML copied" : "Could not copy TOML. Select the text and copy it manually.");
+            }}>Copy TOML</button>
+            <button className="primaryButton" onClick={resetLayout} disabled={saving || !defaultConfigState}>
               Reset layout
             </button>
-            <button className="dangerButton" onClick={resetConfig}>
+            <button className="dangerButton" disabled={saving} onClick={resetConfig}>
               Reset all
             </button>
-            <button className="secondaryButton" onClick={restoreLastGoodConfig}>
-              Restore last good
-            </button>
           </div>
+          <label className="referenceField">Import scope
+            <select value={importScope} disabled={saving} onChange={(event) => { if (isImportScope(event.target.value)) setImportScope(event.target.value); }}>
+              {importScopes.map(([scope, label]) => <option key={scope} value={scope}>{label}</option>)}
+            </select>
+          </label>
+          <p className="previewHint">{importScopes.find(([scope]) => scope === importScope)?.[2]}</p>
           <label className="field stack">
             <span className="textAreaLabel">Config TOML <small>{configText.length.toLocaleString()} characters</small></span>
-            <textarea value={configText} onChange={(event) => setConfigText(event.target.value)} spellCheck={false} placeholder="Export a configuration or paste TOML here before importing." />
+            <textarea aria-invalid={Boolean(importPreview.error)} aria-describedby={importPreview.error ? "importError importHint" : "importHint"} aria-label="Configuration TOML" autoCapitalize="off" autoCorrect="off" value={configText} onChange={(event) => setConfigText(event.target.value)} spellCheck={false} placeholder="Export a configuration or paste TOML here before importing." />
           </label>
-          <p className="previewHint">Import replaces the current settings after validation. Export first if you want a backup.</p>
+          {importPreview.pending && <p className="previewHint" role="status">Checking TOML and preparing the import preview…</p>}
+          {importPreview.error && <p id="importError" className="inlineError" role="alert">{importPreview.error}</p>}
+          {importChanges && <section className="importReview" aria-label="Import changes">
+            <p className="previewHint">Scope: {importScopes.find(([scope]) => scope === importScope)?.[1]}. Changing the editor, source text or scope requires a new preview.</p>
+            <p role="status">{importChanges.total === 0 ? "This import matches the current settings." : `${importChanges.total} fields will change. Review them before applying.`}</p>
+            {importChanges.items.length > 0 && <div className="importChangesScroll" tabIndex={0} role="region" aria-label="Changed configuration fields"><table>
+              <thead><tr><th scope="col">Setting</th><th scope="col">Current</th><th scope="col">Imported</th></tr></thead>
+              <tbody>{importChanges.items.map((change) => <tr key={change.path}><th scope="row">{change.path}</th><td>{formatChangeValue(change.before)}</td><td>{formatChangeValue(change.after)}</td></tr>)}</tbody>
+            </table></div>}
+            {importChanges.total > importChanges.items.length && <p>Showing the first {importChanges.items.length} changes of {importChanges.total}.</p>}
+          </section>}
+          <p id="importHint" className="previewHint">Preview the TOML to review changes in the selected scope. Applying saves the reviewed result, including pending editor edits. Full imports replace all sections; other scopes preserve unrelated settings. Export first to keep a backup.</p>
         </Section>}
-      </div>
+      </fieldset>
 
-      <footer className="status">{status}</footer>
+      <footer className={`status ${statusNeedsAttention ? "statusError" : ""}`} role="status" aria-live="polite" aria-atomic="true">{status}</footer>
     </main>
   );
 }
 
 function SurfaceMap(props: {
   config: OverlayConfig;
+  onEditStart: () => void;
+  onEditEnd: () => void;
   selected: string;
   workspace: WorkspaceSize;
   onWorkspaceChange: (size: WorkspaceSize) => void;
@@ -1336,7 +1589,11 @@ function SurfaceMap(props: {
   onMove: (id: string, x: number, y: number) => void;
 }) {
   const [drag, setDrag] = useState<{ id: string; startX: number; startY: number; x: number; y: number } | null>(null);
-  const [copiedGeometry, setCopiedGeometry] = useState(false);
+  function finishDrag() { setDrag(null); props.onEditEnd(); }
+  useEffect(() => () => props.onEditEnd(), [props.onEditEnd]);
+  const [copyStatus, setCopyStatus] = useState<"idle" | "copied" | "failed">("idle");
+  const copyTimer = useRef<number | null>(null);
+  useEffect(() => () => { if (copyTimer.current !== null) window.clearTimeout(copyTimer.current); }, []);
   const [customWorkspace, setCustomWorkspace] = useState(props.workspace);
   const mapRef = useRef<HTMLDivElement>(null);
   const [canvasWidth, setCanvasWidth] = useState(900);
@@ -1393,6 +1650,7 @@ function SurfaceMap(props: {
         {workspacePresets.map(([label, size]) => (
           <button
             key={label}
+            aria-pressed={size.width === virtualWidth && size.height === virtualHeight && size.originX === props.workspace.originX && size.originY === props.workspace.originY}
             className={size.width === virtualWidth && size.height === virtualHeight && size.originX === props.workspace.originX && size.originY === props.workspace.originY ? "selected" : ""}
             onClick={() => {
               setCustomWorkspace(size);
@@ -1420,8 +1678,9 @@ function SurfaceMap(props: {
         className="surfaceMap"
         ref={mapRef}
         onPointerMove={(event) => move(event.clientX, event.clientY)}
-        onPointerUp={() => setDrag(null)}
-        onPointerCancel={() => setDrag(null)}
+        onPointerUp={finishDrag}
+        onPointerCancel={finishDrag}
+        onLostPointerCapture={finishDrag}
         style={{ aspectRatio: `${canvasWidth} / ${canvasHeight}` }}
       >
         {props.config.overlays.map((overlay) => (
@@ -1436,12 +1695,15 @@ function SurfaceMap(props: {
             }}
             onClick={() => props.onSelect(overlay.id)}
             onPointerDown={(event) => {
+              if (event.button !== 0 || !event.isPrimary) return;
               props.onSelect(overlay.id);
+              props.onEditStart();
               setDrag({ id: overlay.id, startX: event.clientX, startY: event.clientY, x: overlay.window.x, y: overlay.window.y });
               event.currentTarget.setPointerCapture(event.pointerId);
             }}
             aria-pressed={props.selected === overlay.id}
             onKeyDown={(event) => {
+              if (event.key === "Escape") { finishDrag(); return; }
               const step = event.shiftKey ? 10 : 1;
               let dx = 0;
               let dy = 0;
@@ -1471,12 +1733,12 @@ function SurfaceMap(props: {
           <span>{selectedOverlay.window.x}, {selectedOverlay.window.y}</span>
           <span>{selectedOverlay.window.width} × {selectedOverlay.window.height}</span>
           <span className={selectedOverlay.enabled ? "valueLive" : "valueMuted"}>{selectedOverlay.enabled ? "Enabled" : "Disabled"}</span>
-          <button className="mapFitButton" onClick={() => {
-            void copyTextToClipboard(`${selectedOverlay.name}: x=${selectedOverlay.window.x}, y=${selectedOverlay.window.y}, width=${selectedOverlay.window.width}, height=${selectedOverlay.window.height}`).then((copied) => {
-              setCopiedGeometry(copied);
-              window.setTimeout(() => setCopiedGeometry(false), 1400);
-            });
-          }}>{copiedGeometry ? "Copied" : "Copy geometry"}</button>
+          <button className="mapFitButton" onClick={async () => {
+            const copied = await copyGeometryToClipboard(`${selectedOverlay.name}: x=${selectedOverlay.window.x}, y=${selectedOverlay.window.y}, width=${selectedOverlay.window.width}, height=${selectedOverlay.window.height}`);
+            setCopyStatus(copied ? "copied" : "failed");
+            if (copyTimer.current !== null) window.clearTimeout(copyTimer.current);
+          copyTimer.current = window.setTimeout(() => setCopyStatus("idle"), 1800);
+          }}>{copyStatus === "copied" ? "Copied" : copyStatus === "failed" ? "Copy unavailable" : "Copy geometry"}</button>
           <small>Focus a surface and use arrow keys to move it; hold Shift for 10 px.</small>
         </div>
       )}
@@ -1490,6 +1752,8 @@ function showPanel(active: Page, primary: Page, secondary: Page) {
 
 function OverlayPreview(props: {
   config: OverlayConfig;
+  onEditStart: () => void;
+  onEditEnd: () => void;
   selected: LayoutSelection;
   onSelect: (value: LayoutSelection) => void;
   onLayoutChange: (widget: LayoutSelection, layout: WidgetLayout) => void;
@@ -1502,6 +1766,10 @@ function OverlayPreview(props: {
     layout: WidgetLayout;
     resize: boolean;
   } | null>(null);
+  const nudging = useRef(false);
+  function finishNudge() { if (nudging.current) { nudging.current = false; props.onEditEnd(); } }
+  function finishDrag() { setDrag(null); props.onEditEnd(); }
+  useEffect(() => () => props.onEditEnd(), [props.onEditEnd]);
   const maxPreviewWidth = 760;
   const maxPreviewHeight = 680;
   const scale = Math.min(
@@ -1549,15 +1817,15 @@ function OverlayPreview(props: {
         <span><kbd>Corner</kbd> resize</span>
         <span><kbd>↑ ↓ ← →</kbd> nudge</span>
         <span><kbd>Shift</kbd> 10 px</span>
-        <span><kbd>Alt + arrows</kbd> resize</span>
         {props.config.layout.lock_all && <strong>Editing locked</strong>}
       </div>
       <div className="previewWrap">
         <div
         className="preview"
         onPointerMove={(event) => moveWidget(event.clientX, event.clientY)}
-        onPointerUp={() => setDrag(null)}
-        onPointerCancel={() => setDrag(null)}
+        onPointerUp={finishDrag}
+        onPointerCancel={finishDrag}
+        onLostPointerCapture={finishDrag}
         style={{
           width: previewWidth,
           height: previewHeight,
@@ -1572,6 +1840,7 @@ function OverlayPreview(props: {
           return (
             <button
               key={key}
+              aria-pressed={props.selected === key}
               className={`previewWidget ${props.selected === key ? "selected" : ""} ${layout.locked ? "locked" : ""}`}
               style={{
                 left: layout.x * scale,
@@ -1588,13 +1857,15 @@ function OverlayPreview(props: {
               }}
               onClick={() => props.onSelect(key)}
               onPointerDown={(event) => {
+                if (event.button !== 0 || !event.isPrimary) return;
                 props.onSelect(key);
                 if (props.config.layout.lock_all || layout.locked) {
                   return;
                 }
-                const resize =
-                  event.nativeEvent.offsetX >= layout.width * scale - 14 &&
-                  event.nativeEvent.offsetY >= layout.height * scale - 14;
+                finishNudge();
+                props.onEditStart();
+                const bounds = event.currentTarget.getBoundingClientRect();
+                const resize = event.clientX >= bounds.right - 14 && event.clientY >= bounds.bottom - 14;
                 setDrag({
                   widget: key,
                   startX: event.clientX,
@@ -1605,33 +1876,18 @@ function OverlayPreview(props: {
                 event.currentTarget.setPointerCapture(event.pointerId);
               }}
               onKeyDown={(event) => {
+                if (event.key === "Escape") { finishNudge(); finishDrag(); return; }
                 if (props.config.layout.lock_all || layout.locked) return;
-                const step = event.shiftKey ? 10 : 1;
-                let dx = 0;
-                let dy = 0;
-                let dw = 0;
-                let dh = 0;
-                if (event.key === "ArrowLeft") dx = -step;
-                if (event.key === "ArrowRight") dx = step;
-                if (event.key === "ArrowUp") dy = -step;
-                if (event.key === "ArrowDown") dy = step;
-                if (dx === 0 && dy === 0) return;
+                if (drag) return;
+                const delta = layoutNudge(event);
+                if (!delta) return;
                 event.preventDefault();
+                if (!nudging.current) { props.onEditStart(); nudging.current = true; }
                 props.onSelect(key);
-                if (event.altKey) {
-                  dw = dx;
-                  dh = dy;
-                  dx = 0;
-                  dy = 0;
-                }
-                props.onLayoutChange(key, snapLayout(props.config, key, {
-                  ...layout,
-                  x: layout.x + dx,
-                  y: layout.y + dy,
-                  width: layout.width + dw,
-                  height: layout.height + dh,
-                }));
+                props.onLayoutChange(key, nudgeWidget(props.config.window, layout, delta.dx, delta.dy));
               }}
+              onKeyUp={(event) => { if (event.key.startsWith("Arrow")) finishNudge(); }}
+              onBlur={finishNudge}
               aria-label={`${label}, position ${layout.x}, ${layout.y}${layout.locked ? ". Locked." : ". Use arrow keys to move."}`}
               title={layout.locked ? `${label} · locked` : label}
             >
@@ -1649,30 +1905,20 @@ function clamp(value: number, min: number, max: number) {
   return Math.min(Math.max(value, min), max);
 }
 
-function finiteInteger(value: number, fallback: number) {
-  return Number.isFinite(value) ? Math.round(value) : fallback;
+async function copyGeometryToClipboard(value: string): Promise<boolean> {
+  if (!navigator.clipboard?.writeText) {
+    return false;
+  }
+  try {
+    await navigator.clipboard.writeText(value);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
-async function copyTextToClipboard(value: string): Promise<boolean> {
-  try {
-    if (navigator.clipboard) {
-      await navigator.clipboard.writeText(value);
-      return true;
-    }
-  } catch {
-    // Tauri/webview permissions can reject the modern clipboard API.
-  }
-
-  const textarea = document.createElement("textarea");
-  textarea.value = value;
-  textarea.setAttribute("readonly", "true");
-  textarea.style.position = "fixed";
-  textarea.style.opacity = "0";
-  document.body.appendChild(textarea);
-  textarea.select();
-  const copied = document.execCommand("copy");
-  textarea.remove();
-  return copied;
+function finiteInteger(value: number, fallback: number) {
+  return Number.isFinite(value) ? Math.round(value) : fallback;
 }
 
 function boundedInteger(value: number, min: number, max: number, fallback: number) {
@@ -1745,20 +1991,6 @@ function overlayPreviewConfig(config: OverlayConfig, overlayId: string): Overlay
   return next;
 }
 
-function activeLegacyWidgetEnabled(config: OverlayConfig, overlayId: string, key: keyof WidgetConfig): boolean {
-  const surface = legacySurfaceByWidgetKey[key];
-  if (!surface || !config.widgets[key]) {
-    return config.widgets[key];
-  }
-  const overlay = config.overlays.find((item) => item.id === overlayId);
-  return overlay ? overlay.widgets.includes(surface) : config.widgets[key];
-}
-
-function catalogSurfaceId(id: string): string {
-  const key = legacyWidgetById[id];
-  return key ? legacySurfaceByWidgetKey[key] ?? id : id;
-}
-
 function nextOverlayId(overlays: OverlayLayerConfig[]): string {
   const ids = new Set(overlays.map((overlay) => overlay.id));
   let ordinal = 1;
@@ -1778,26 +2010,6 @@ function layoutForSelection(config: OverlayConfig, selection: LayoutSelection): 
     return config.extra_widgets[selection.slice("extra:".length)]?.layout ?? config.layout.telemetry;
   }
   return config.layout[selection as LayoutWidgetKey];
-}
-
-function updateLayoutSelection(config: OverlayConfig, selection: LayoutSelection, layout: WidgetLayout): OverlayConfig {
-  if (selection.startsWith("extra:")) {
-    const id = selection.slice("extra:".length);
-    const widget = config.extra_widgets[id];
-    return widget ? { ...config, extra_widgets: { ...config.extra_widgets, [id]: { ...widget, layout } } } : config;
-  }
-  return { ...config, layout: { ...config.layout, [selection]: layout } };
-}
-
-function updateOverlayLayoutSelection(config: OverlayConfig, overlayId: string, selection: LayoutSelection, layout: WidgetLayout): OverlayConfig {
-  const next = updateLayoutSelection(config, selection, layout);
-  const key = selection.startsWith("extra:") ? selection.slice("extra:".length) : selection;
-  return {
-    ...next,
-    overlays: next.overlays.map((overlay) => overlay.id === overlayId
-      ? { ...overlay, layout_overrides: { ...overlay.layout_overrides, [key]: layout } }
-      : overlay),
-  };
 }
 
 function layoutOverridesFromArrangedProfile(
@@ -1834,22 +2046,7 @@ function snapLayout(config: OverlayConfig, widget: LayoutSelection, layout: Widg
 }
 
 function constrainLayoutToWindow(window: WindowConfig, layout: WidgetLayout): WidgetLayout {
-  const scale = clamp(layout.scale, 0.5, 2);
-  const width = clamp(layout.width, 48, Math.floor(window.width / scale));
-  const height = clamp(layout.height, 20, Math.floor(window.height / scale));
-  const visualWidth = scaledDimension(width, scale);
-  const visualHeight = scaledDimension(height, scale);
-  return {
-    ...layout,
-    width,
-    height,
-    x: clamp(layout.x, 0, Math.max(0, window.width - visualWidth)),
-    y: clamp(layout.y, 0, Math.max(0, window.height - visualHeight)),
-  };
-}
-
-function scaledDimension(value: number, scale: number) {
-  return Math.round(value * clamp(scale, 0.5, 2));
+  return normalizeWidgetLayoutForWindow(window, layout);
 }
 
 function snapNumber(value: number, gridSize: number) {
@@ -1878,41 +2075,8 @@ function snapToEdges(config: OverlayConfig, layout: WidgetLayout): WidgetLayout 
 }
 
 function snapToWidgets(config: OverlayConfig, widget: LayoutSelection, layout: WidgetLayout): WidgetLayout {
-  const next = { ...layout };
-  const distance = config.layout.snap_distance;
-  const nextWidth = scaledDimension(next.width, next.scale);
-  const nextHeight = scaledDimension(next.height, next.scale);
-  const xCandidates: number[] = [];
-  const yCandidates: number[] = [];
-  for (const { key, layout: other } of layoutEntries(config)) {
-    if (key === widget) {
-      continue;
-    }
-    const otherWidth = scaledDimension(other.width, other.scale);
-    const otherHeight = scaledDimension(other.height, other.scale);
-    const otherRight = other.x + otherWidth;
-    const otherBottom = other.y + otherHeight;
-    xCandidates.push(
-      other.x,
-      otherRight,
-      other.x - nextWidth,
-      otherRight - nextWidth,
-    );
-    yCandidates.push(
-      other.y,
-      otherBottom,
-      other.y - nextHeight,
-      otherBottom - nextHeight,
-    );
-  }
-  const nearest = (value: number, targets: number[]) => targets.reduce((best, target) =>
-    Math.abs(target - value) < Math.abs(best - value) ? target : best,
-  targets[0] ?? value);
-  const xTarget = nearest(next.x, xCandidates);
-  const yTarget = nearest(next.y, yCandidates);
-  if (Math.abs(xTarget - next.x) <= distance) next.x = xTarget;
-  if (Math.abs(yTarget - next.y) <= distance) next.y = yTarget;
-  return next;
+  const others = layoutEntries(config).filter((entry) => entry.key !== widget).map((entry) => entry.layout);
+  return snapToWidgetLayouts(layout, others, config.layout.snap_distance);
 }
 
 function Section({ icon, title, children }: SectionProps) {
@@ -1928,6 +2092,7 @@ function Section({ icon, title, children }: SectionProps) {
 }
 
 function WidgetLayoutFields(props: {
+  lockAll: boolean;
   layout: WidgetLayout;
   defaultLayout: WidgetLayout;
   windowWidth: number;
@@ -1935,16 +2100,16 @@ function WidgetLayoutFields(props: {
   onChange: <K extends keyof WidgetLayout>(key: K, value: WidgetLayout[K]) => void;
   onReplace: (layout: WidgetLayout) => void;
 }) {
-  const [copiedGeometry, setCopiedGeometry] = useState(false);
+  const [copyStatus, setCopyStatus] = useState<"idle" | "copied" | "failed">("idle");
   return (
     <>
+      <fieldset className="geometryFields" disabled={props.lockAll || props.layout.locked} aria-label="Widget geometry">
       <div className="buttonRow geometryActions">
-        <button className="secondaryButton" onClick={() => {
-          void copyTextToClipboard(`x=${props.layout.x}, y=${props.layout.y}, width=${props.layout.width}, height=${props.layout.height}, scale=${props.layout.scale}`).then((copied) => {
-            setCopiedGeometry(copied);
-            window.setTimeout(() => setCopiedGeometry(false), 1400);
-          });
-        }}>{copiedGeometry ? "Copied" : "Copy geometry"}</button>
+        <button className="secondaryButton" onClick={async () => {
+          const copied = await copyGeometryToClipboard(`x=${props.layout.x}, y=${props.layout.y}, width=${props.layout.width}, height=${props.layout.height}, scale=${props.layout.scale}`);
+          setCopyStatus(copied ? "copied" : "failed");
+          window.setTimeout(() => setCopyStatus("idle"), 1800);
+        }}>{copyStatus === "copied" ? "Copied" : copyStatus === "failed" ? "Copy unavailable" : "Copy geometry"}</button>
         <button className="secondaryButton" onClick={() => props.onChange("x", Math.max(0, Math.round((props.windowWidth - scaledDimension(props.layout.width, props.layout.scale)) / 2)))}>Center horizontal</button>
         <button className="secondaryButton" onClick={() => props.onChange("y", Math.max(0, Math.round((props.windowHeight - scaledDimension(props.layout.height, props.layout.scale)) / 2)))}>Center vertical</button>
         <button className="secondaryButton" onClick={() => props.onChange("x", 0)}>Align left</button>
@@ -1955,7 +2120,7 @@ function WidgetLayoutFields(props: {
           props.onReplace({ ...props.defaultLayout });
         }}>Reset widget</button>
         <button className="secondaryButton" onClick={() => {
-          props.onReplace({ ...props.layout, width: 320, height: 80 });
+          props.onReplace({ ...props.layout, width: props.defaultLayout.width, height: props.defaultLayout.height });
         }}>Reset size</button>
       </div>
       <NumberField label="Widget width" value={props.layout.width} onChange={(value) => props.onChange("width", value)} />
@@ -1963,6 +2128,7 @@ function WidgetLayoutFields(props: {
       <RangeField label="Widget scale" min={0.5} max={2} step={0.05} value={props.layout.scale} onChange={(value) => props.onChange("scale", value)} />
       <RangeField label="Widget opacity" min={0.1} max={1} step={0.05} value={props.layout.opacity} onChange={(value) => props.onChange("opacity", value)} />
       <NumberField label="Layer order" value={props.layout.z_index} onChange={(value) => props.onChange("z_index", value)} />
+      </fieldset>
       <label className="toggle full">
         <input type="checkbox" checked={props.layout.locked} onChange={(event) => props.onChange("locked", event.target.checked)} />
         <Lock size={16} />
@@ -1972,11 +2138,14 @@ function WidgetLayoutFields(props: {
   );
 }
 
-function NumberField(props: { label: string; value: number; onChange: (value: number) => void }) {
+function NumberField(props: { label: string; value: number; onChange: (value: number) => void; min?: number; max?: number }) {
   return (
     <label className="field">
       <span>{props.label}</span>
-      <input type="number" value={props.value} onChange={(event) => props.onChange(Number(event.target.value))} />
+      <input type="number" step="any" min={props.min} max={props.max} value={props.value} onChange={(event) => {
+        const value = event.target.valueAsNumber;
+        if (Number.isFinite(value)) props.onChange(value);
+      }} />
     </label>
   );
 }
@@ -1995,7 +2164,7 @@ function Segmented(props: { value: string; options: string[][]; onChange: (value
   return (
     <div className="segmented">
       {props.options.map(([value, label]) => (
-        <button key={value} className={props.value === value ? "selected" : ""} onClick={() => props.onChange(value)}>
+        <button key={value} aria-pressed={props.value === value} className={props.value === value ? "selected" : ""} onClick={() => props.onChange(value)}>
           {label}
         </button>
       ))}
@@ -2036,25 +2205,6 @@ function setOverlayWindow<K extends keyof WindowConfig>(
       ? { ...overlay, window: { ...overlay.window, [key]: normalizedValue } }
       : overlay),
   });
-}
-
-function normalizeWindowField<K extends keyof WindowConfig>(key: K, value: WindowConfig[K]): WindowConfig[K] {
-  if (key === "x" || key === "y") {
-    return Math.round(Number(value)) as WindowConfig[K];
-  }
-  if (key === "width" || key === "height") {
-    return Math.max(48, Math.min(7680, Math.round(Number(value)))) as WindowConfig[K];
-  }
-  if (key === "refresh_hz") {
-    return Math.max(15, Math.min(240, Math.round(Number(value)))) as WindowConfig[K];
-  }
-  if (key === "sample_ms") {
-    return Math.max(5, Math.min(1000, Math.round(Number(value)))) as WindowConfig[K];
-  }
-  if (key === "history_samples") {
-    return Math.max(16, Math.min(10000, Math.round(Number(value)))) as WindowConfig[K];
-  }
-  return value;
 }
 
 function setOverlayPosition(
@@ -2203,29 +2353,6 @@ function legacySurfaceEnabled(widgets: WidgetConfig, surface: LayoutWidgetKey): 
   ));
 }
 
-function overlayIdUsedByOtherLayer(overlays: OverlayLayerConfig[], activeOverlayId: string, id: string): boolean {
-  return overlays.some((overlay) => overlay.id !== activeOverlayId && overlay.widgets.includes(id));
-}
-
-function syncExtraWidgetsWithOverlayMembership(config: OverlayConfig): OverlayConfig {
-  const usedIds = new Set(config.overlays.flatMap((overlay) => overlay.widgets));
-  const widgets = { ...config.widgets };
-  for (const id of usedIds) {
-    const key = legacyWidgetById[id];
-    if (key) {
-      widgets[key] = true;
-    }
-  }
-  return {
-    ...config,
-    widgets,
-    extra_widgets: Object.fromEntries(Object.entries(config.extra_widgets).map(([id, widget]) => [
-      id,
-      usedIds.has(id) ? { ...widget, enabled: true } : widget,
-    ])),
-  };
-}
-
 function setUnits<K extends keyof UnitsConfig>(config: OverlayConfig, setConfig: React.Dispatch<React.SetStateAction<OverlayConfig | null>>, key: K, value: UnitsConfig[K]) {
   setConfig({ ...config, units: { ...config.units, [key]: value } });
 }
@@ -2245,23 +2372,13 @@ function HotkeyField(props: { label: string; value: string; conflict: boolean; o
       <span>{props.label}</span>
       <button
         className="hotkeyButton"
+        aria-label={`${props.label}: ${props.value || "Press a key"}`}
+        aria-invalid={props.conflict}
         onKeyDown={(event) => {
+          if (event.key === "Tab") return;
           event.preventDefault();
-          const parts = [];
-          if (event.ctrlKey) {
-            parts.push("Ctrl");
-          }
-          if (event.shiftKey) {
-            parts.push("Shift");
-          }
-          if (event.altKey) {
-            parts.push("Alt");
-          }
-          const key = event.key.length === 1 ? event.key.toUpperCase() : event.key;
-          if (!["Control", "Shift", "Alt"].includes(key)) {
-            parts.push(key.toUpperCase());
-            props.onChange(parts.join("+"));
-          }
+          const binding = captureHotkey({ ...event, isComposing: event.nativeEvent.isComposing });
+          if (binding) props.onChange(binding);
         }}
       >
         {props.value || "Press a key"}
@@ -2379,10 +2496,6 @@ function hasHotkeyConflict(hotkeys: HotkeyConfig, key: keyof HotkeyConfig) {
   return Object.entries(hotkeys).some(([otherKey, otherValue]) => otherKey !== key && normalizeHotkey(otherValue) === value);
 }
 
-function normalizeHotkey(value: string) {
-  return value.trim().toUpperCase().replace(/\s+/g, "");
-}
-
 function TextInput(props: { label: string; value: string; onChange: (value: string) => void }) {
   return (
     <label className="field">
@@ -2413,32 +2526,6 @@ function setOverlayLayoutSelection<K extends keyof WidgetLayout>(
   const layout = layoutForSelection(view, selection);
   const next = normalizeWidgetLayoutForWindow(view.window, { ...layout, [key]: value });
   setConfig(updateOverlayLayoutSelection(config, overlayId, selection, next));
-}
-
-function normalizeWidgetLayoutForWindow(window: WindowConfig, layout: WidgetLayout): WidgetLayout {
-  const scale = clamp(Number.isFinite(layout.scale) ? layout.scale : 1, 0.5, 2);
-  const width = clamp(
-    Number.isFinite(layout.width) ? Math.round(layout.width) : 48,
-    48,
-    Math.max(48, Math.floor(window.width / scale)),
-  );
-  const height = clamp(
-    Number.isFinite(layout.height) ? Math.round(layout.height) : 20,
-    20,
-    Math.max(20, Math.floor(window.height / scale)),
-  );
-  const visualWidth = scaledDimension(width, scale);
-  const visualHeight = scaledDimension(height, scale);
-  return {
-    ...layout,
-    x: clamp(Number.isFinite(layout.x) ? Math.round(layout.x) : 0, 0, Math.max(0, window.width - visualWidth)),
-    y: clamp(Number.isFinite(layout.y) ? Math.round(layout.y) : 0, 0, Math.max(0, window.height - visualHeight)),
-    width,
-    height,
-    scale,
-    opacity: clamp(Number.isFinite(layout.opacity) ? layout.opacity : 1, 0.1, 1),
-    z_index: Number.isFinite(layout.z_index) ? Math.round(layout.z_index) : 0,
-  };
 }
 
 function setExtraWidgetStyle<K extends keyof WidgetStyleConfig>(
@@ -2486,84 +2573,20 @@ function applyPerformanceMode(config: OverlayConfig, mode: string): OverlayConfi
   };
 }
 
-function addCustomPreset(config: OverlayConfig): OverlayConfig {
-  const nextPreset: CustomPresetConfig = {
-    name: `Custom ${config.presets.custom.length + 1}`,
-    profile: currentProfile(config),
-  };
-  return {
-    ...config,
-    presets: {
-      ...config.presets,
-      custom: [...config.presets.custom, nextPreset].slice(0, 32),
-    },
-  };
-}
-
-function renameCustomPreset(config: OverlayConfig, index: number, name: string): OverlayConfig {
-  return updateCustomPreset(config, index, (preset) => ({ ...preset, name }));
-}
-
-function saveCurrentIntoCustomPreset(config: OverlayConfig, index: number): OverlayConfig {
-  return updateCustomPreset(config, index, (preset) => ({ ...preset, profile: currentProfile(config) }));
-}
-
-function deleteCustomPreset(config: OverlayConfig, index: number): OverlayConfig {
-  return {
-    ...config,
-    presets: {
-      ...config.presets,
-      custom: config.presets.custom.filter((_, presetIndex) => presetIndex !== index),
-    },
-  };
-}
-
 function applyCustomPreset(config: OverlayConfig, index: number, overlayId?: string): OverlayConfig {
   const preset = config.presets.custom[index];
   if (!preset) {
     return config;
   }
-  return applyProfile(config, preset.profile, overlayId);
-}
-
-function updateCustomPreset(
-  config: OverlayConfig,
-  index: number,
-  update: (preset: CustomPresetConfig) => CustomPresetConfig,
-): OverlayConfig {
-  return {
-    ...config,
-    presets: {
-      ...config.presets,
-      custom: config.presets.custom.map((preset, presetIndex) => (presetIndex === index ? update(preset) : preset)),
-    },
-  };
+  return applyProfile(config, preset.profile, overlayId, false);
 }
 
 function pickWidgets(profile: PresetProfileConfig): WidgetConfig {
   return Object.fromEntries(widgetLabels.map(([key]) => [key, profile[key]])) as WidgetConfig;
 }
 
-function currentProfile(config: OverlayConfig): PresetProfileConfig {
-  return {
-    performance_mode: config.performance.mode,
-    reference_mode: config.timing.reference_mode,
-    mini_sectors: config.timing.mini_sectors,
-    style: structuredClone(config.style),
-    units: structuredClone(config.units),
-    coaching_config: structuredClone(config.coaching),
-    layout: structuredClone(config.layout),
-    extra_widgets: structuredClone(config.extra_widgets),
-    ...config.widgets,
-  };
-}
-
-function profilesMatch(left: PresetProfileConfig, right: PresetProfileConfig): boolean {
-  return JSON.stringify(left) === JSON.stringify(right);
-}
-
-function applyProfile(config: OverlayConfig, profile: PresetProfileConfig, overlayId?: string): OverlayConfig {
-  const arranged = arrangeProfileLayout(profile);
+function applyProfile(config: OverlayConfig, profile: PresetProfileConfig, overlayId?: string, arrange = true): OverlayConfig {
+  const arranged = arrange ? arrangeProfileLayout(profile) : { layout: structuredClone(profile.layout), widgets: structuredClone(profile.extra_widgets), height: config.overlays.find((overlay) => overlay.id === overlayId)?.window.height ?? config.window.height };
   const next = applyPerformanceMode({
     ...config,
     timing: {
@@ -2600,7 +2623,7 @@ function applyProfile(config: OverlayConfig, profile: PresetProfileConfig, overl
           layout_overrides: layoutOverridesFromArrangedProfile(arranged.layout, arranged.widgets),
         }
       : overlay);
-  return syncExtraWidgetsWithOverlayMembership({ ...next, overlays });
+  return syncExtraWidgetsWithOverlayMembership(preserveOtherSurfaceWidgets(config, { ...next, overlays }, overlayId));
 }
 
 function arrangeProfileLayout(profile: PresetProfileConfig) {

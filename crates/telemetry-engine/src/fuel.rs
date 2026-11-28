@@ -17,7 +17,7 @@ pub struct FuelAnalysis {
 
 #[derive(Debug, Default)]
 pub struct FuelEngine {
-    session_key: Option<(String, String, i32, lmu_telemetry::SessionKind)>,
+    session_key: Option<(String, String, String, i32, lmu_telemetry::SessionKind)>,
     lap_number: Option<i32>,
     lap_start_fuel: Option<f64>,
     last_fuel: Option<f64>,
@@ -36,7 +36,7 @@ impl FuelEngine {
     }
 
     pub fn update(&mut self, sample: &TelemetrySample) -> FuelAnalysis {
-        let fuel = sample
+        let raw_fuel = sample
             .vehicle
             .fuel_liters
             .filter(|value| value.is_finite() && *value >= 0.0);
@@ -44,8 +44,10 @@ impl FuelEngine {
             .vehicle
             .fuel_capacity_liters
             .filter(|value| value.is_finite() && *value > 0.0);
+        let fuel = raw_fuel.filter(|value| capacity.is_none_or(|capacity| *value <= capacity));
         let session_key = (
             sample.metadata.track_name.clone().unwrap_or_default(),
+            sample.metadata.track_layout.clone().unwrap_or_default(),
             sample.metadata.vehicle_name.clone().unwrap_or_default(),
             sample.metadata.player_slot_id,
             sample.metadata.session_kind,
@@ -77,6 +79,9 @@ impl FuelEngine {
                     && !(self.entered_pits || sample.metadata.in_pits)
                     && !(self.entered_garage || sample.metadata.in_garage)
                     && !(self.refueled || transition_refueled)
+                    && self
+                        .lap_number
+                        .is_some_and(|previous| previous.checked_add(1) == Some(lap))
                     && used > 0.0
                     && used < capacity.unwrap_or(f64::INFINITY) * 0.75
                 {
@@ -95,23 +100,31 @@ impl FuelEngine {
             self.refueled = false;
         }
 
-        self.lap_invalidated |= sample.metadata.lap_invalidated == Some(true);
+        self.lap_invalidated |= fuel.is_none() || sample.metadata.lap_invalidated == Some(true);
         self.entered_pits |= sample.metadata.in_pits;
         self.entered_garage |= sample.metadata.in_garage;
         if let (Some(previous), Some(current)) = (self.last_fuel, fuel) {
             self.refueled |= current - previous > REFUEL_NOISE_TOLERANCE_LITERS;
         }
         self.last_fuel = fuel.or(self.last_fuel);
-        self.last_timestamp = Some(sample.timestamp_seconds);
+        if sample.timestamp_seconds.is_finite() {
+            self.last_timestamp = Some(sample.timestamp_seconds);
+        }
 
-        let average = (self.history.len() >= MIN_VALID_SAMPLES)
-            .then(|| self.history.iter().sum::<f64>() / self.history.len() as f64);
+        let average = (self.history.len() >= MIN_VALID_SAMPLES).then(|| {
+            self.history
+                .iter()
+                .map(|value| value / self.history.len() as f64)
+                .sum::<f64>()
+        });
         FuelAnalysis {
             current_liters: fuel,
             capacity_liters: capacity,
             last_lap_used: self.last_lap_used,
             average_lap_used: average,
-            estimated_laps_remaining: average.and_then(|used| fuel.map(|current| current / used)),
+            estimated_laps_remaining: average
+                .and_then(|used| fuel.map(|current| current / used))
+                .filter(|laps| laps.is_finite()),
         }
     }
 }
@@ -120,6 +133,81 @@ impl FuelEngine {
 mod tests {
     use super::*;
     use lmu_telemetry::{Gear, TelemetryMetadata, VehicleSystems};
+
+    #[test]
+    fn fuel_averages_do_not_overflow_across_refueled_stints() {
+        let mut engine = FuelEngine::default();
+        let make = |lap, fuel| {
+            let mut value = sample(lap, fuel);
+            value.vehicle.fuel_capacity_liters = None;
+            value
+        };
+        engine.update(&make(1, 1.5e308));
+        engine.update(&make(2, 5e307));
+        engine.update(&make(2, 1.5e308));
+        engine.update(&make(3, 1.5e308));
+        let analysis = engine.update(&make(4, 5e307));
+        let average = analysis.average_lap_used.unwrap();
+        assert!(average.is_finite());
+        assert!((average / 1e308 - 1.0).abs() < 1e-12);
+        assert!((analysis.estimated_laps_remaining.unwrap() - 0.5).abs() < 1e-12);
+    }
+
+    #[test]
+    fn fuel_estimates_do_not_expose_overflowed_lap_counts() {
+        let mut engine = FuelEngine::default();
+        engine.update(&sample(1, 3e-300));
+        engine.update(&sample(2, 2e-300));
+        engine.update(&sample(3, 1e-300));
+        let mut refueled = sample(3, 1e308);
+        refueled.vehicle.fuel_capacity_liters = None;
+        assert_eq!(engine.update(&refueled).estimated_laps_remaining, None);
+    }
+
+    #[test]
+    fn fuel_above_known_capacity_is_unavailable() {
+        let mut engine = FuelEngine::default();
+        let value = sample(1, 150.0);
+        assert_eq!(engine.update(&value).current_liters, None);
+        let mut unknown = sample(1, 150.0);
+        unknown.vehicle.fuel_capacity_liters = None;
+        assert_eq!(
+            FuelEngine::default().update(&unknown).current_liters,
+            Some(150.0)
+        );
+    }
+
+    #[test]
+    fn invalid_timestamp_does_not_hide_session_time_rewind() {
+        let mut engine = FuelEngine::default();
+        let mut value = sample(1, 30.0);
+        value.timestamp_seconds = 100.0;
+        engine.update(&value);
+        value.timestamp_seconds = f64::NAN;
+        engine.update(&value);
+        value.timestamp_seconds = 1.0;
+        value.lap_number = 2;
+        value.vehicle.fuel_liters = Some(27.0);
+        assert_eq!(engine.update(&value).last_lap_used, None);
+    }
+
+    #[test]
+    fn missing_fuel_mid_lap_excludes_incomplete_consumption() {
+        let mut engine = FuelEngine::default();
+        let mut value = sample(1, 30.0);
+        engine.update(&value);
+        value.vehicle.fuel_liters = None;
+        engine.update(&value);
+        assert_eq!(engine.update(&sample(2, 27.0)).last_lap_used, None);
+    }
+
+    #[test]
+    fn skipped_laps_do_not_become_single_lap_consumption() {
+        let mut engine = FuelEngine::default();
+        engine.update(&sample(1, 30.0));
+        assert_eq!(engine.update(&sample(3, 24.0)).last_lap_used, None);
+        assert_eq!(engine.update(&sample(4, 21.0)).last_lap_used, Some(3.0));
+    }
 
     #[test]
     fn estimates_only_after_two_valid_laps() {
@@ -226,6 +314,11 @@ mod tests {
         sample.lap_number = 3;
         sample.vehicle.fuel_liters = Some(24.0);
         assert_eq!(engine.update(&sample).average_lap_used, Some(3.0));
+
+        sample.metadata.track_layout = Some("alternate".into());
+        sample.lap_number = 1;
+        sample.vehicle.fuel_liters = Some(50.0);
+        assert_eq!(engine.update(&sample).average_lap_used, None);
 
         sample.metadata.player_slot_id = 99;
         sample.lap_number = 1;

@@ -1,6 +1,7 @@
 use std::{
     collections::BTreeMap,
     fs, io,
+    io::Write,
     path::{Path, PathBuf},
     sync::{
         atomic::{AtomicU64, Ordering},
@@ -64,13 +65,40 @@ impl OverlayConfig {
         Ok(config)
     }
 
+    /// Parse imported TOML using the same migrations as file loading, without IO.
+    pub fn from_import_text(text: &str) -> Result<Self, ConfigError> {
+        let mut config: Self = toml::from_str(text)?;
+        let version = config.config_version;
+        if version > CURRENT_CONFIG_VERSION {
+            return Err(ConfigError::UnsupportedVersion {
+                found: version,
+                supported: CURRENT_CONFIG_VERSION,
+            });
+        }
+        if version < CURRENT_CONFIG_VERSION {
+            migrate_config(&mut config, version);
+        }
+        config.normalize();
+        config.validate_for_save()?;
+        Ok(config)
+    }
+
     pub fn save_default(path: impl AsRef<Path>) -> Result<(), ConfigError> {
         let path = path.as_ref();
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent)?;
         }
-        if !path.exists() {
-            fs::write(path, default_config_text())?;
+        match fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(path)
+        {
+            Ok(mut file) => {
+                file.write_all(default_config_text().as_bytes())?;
+                file.sync_all()?;
+            }
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
+            Err(error) => return Err(error.into()),
         }
         Ok(())
     }
@@ -90,6 +118,11 @@ impl OverlayConfig {
     pub fn revision(path: impl AsRef<Path>) -> Result<u64, ConfigError> {
         let bytes = fs::read(path)?;
         Ok(config_revision(&bytes))
+    }
+
+    /// Revision of the exact UTF-8 bytes read for a coherent, read-only snapshot.
+    pub fn text_revision(text: &str) -> u64 {
+        config_revision(text.as_bytes())
     }
 
     pub fn save_if_revision(
@@ -471,7 +504,25 @@ fn migrate_v6_to_v7(config: &mut OverlayConfig) {
 
 fn write_migration_backup(path: &Path, version: u32, text: &str) -> io::Result<()> {
     let backup_path = path.with_extension(format!("toml.v{version}.bak"));
-    fs::write(backup_path, text)
+    let mut file = match fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&backup_path)
+    {
+        Ok(file) => file,
+        Err(error) if error.kind() == io::ErrorKind::AlreadyExists && backup_path.is_file() => {
+            return Ok(())
+        }
+        Err(error) => return Err(error),
+    };
+    let result = file
+        .write_all(text.as_bytes())
+        .and_then(|_| file.sync_all());
+    drop(file);
+    if result.is_err() {
+        let _ = fs::remove_file(backup_path);
+    }
+    result
 }
 
 fn backup_existing_config(path: &Path) -> io::Result<()> {
@@ -484,8 +535,19 @@ fn backup_existing_config(path: &Path) -> io::Result<()> {
 
 fn atomic_write(path: &Path, text: String) -> io::Result<()> {
     let temp_path = temp_config_path(path);
-    fs::write(&temp_path, text)?;
-    replace_file(&temp_path, path)
+    let mut file = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&temp_path)?;
+    let result = file
+        .write_all(text.as_bytes())
+        .and_then(|_| file.sync_all());
+    drop(file);
+    let result = result.and_then(|_| replace_file(&temp_path, path));
+    if result.is_err() {
+        let _ = fs::remove_file(&temp_path);
+    }
+    result
 }
 
 fn temp_config_path(path: &Path) -> PathBuf {
@@ -1154,37 +1216,8 @@ impl HotkeyConfig {
     }
 }
 
-fn normalize_hotkey(value: &str) -> Option<String> {
-    let mut modifiers = Vec::new();
-    let mut function_key = None;
-    for part in value
-        .split('+')
-        .map(|part| part.trim().to_ascii_uppercase())
-    {
-        match part.as_str() {
-            "CTRL" | "CONTROL" if !modifiers.contains(&"CTRL") => modifiers.push("CTRL"),
-            "SHIFT" if !modifiers.contains(&"SHIFT") => modifiers.push("SHIFT"),
-            "ALT" if !modifiers.contains(&"ALT") => modifiers.push("ALT"),
-            key if function_key.is_none() => {
-                let number = key
-                    .strip_prefix('F')
-                    .and_then(|number| number.parse::<u8>().ok())?;
-                if !(1..=12).contains(&number) {
-                    return None;
-                }
-                function_key = Some(format!("F{number}"));
-            }
-            _ => return None,
-        }
-    }
-    function_key.map(|key| {
-        modifiers.sort_unstable();
-        modifiers
-            .into_iter()
-            .chain(std::iter::once(key.as_str()))
-            .collect::<Vec<_>>()
-            .join("+")
-    })
+fn normalize_hotkey(value: &str) -> Option<host_protocol::HotkeyBinding> {
+    host_protocol::HotkeyBinding::parse(value)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -1226,7 +1259,19 @@ impl PresetConfig {
         self.endurance.normalize();
         self.minimal.normalize();
         self.custom.truncate(32);
-        for preset in &mut self.custom {
+        for (index, preset) in self.custom.iter_mut().enumerate() {
+            preset.name = preset
+                .name
+                .chars()
+                .filter(|ch| !ch.is_control())
+                .collect::<String>()
+                .trim()
+                .chars()
+                .take(80)
+                .collect();
+            if preset.name.is_empty() {
+                preset.name = format!("Custom {}", index + 1);
+            }
             preset.profile.normalize();
         }
     }
@@ -2104,6 +2149,64 @@ mod tests {
     fn parses_web_hex_color_to_gdi_colorref() {
         assert_eq!(parse_color("#112233", 0), 0x00332211);
         assert_eq!(parse_color("bad", 0x00ffffff), 0x00ffffff);
+    }
+
+    #[test]
+    fn normalizes_custom_preset_names_without_cutting_unicode() {
+        let mut config = OverlayConfig::default();
+        config.presets.custom = vec![
+            CustomPresetConfig {
+                name: " \n\t ".into(),
+                ..CustomPresetConfig::default()
+            },
+            CustomPresetConfig {
+                name: "é".repeat(100),
+                ..CustomPresetConfig::default()
+            },
+        ];
+        config.normalize();
+        assert_eq!(config.presets.custom[0].name, "Custom 1");
+        assert_eq!(config.presets.custom[1].name.chars().count(), 80);
+    }
+
+    #[test]
+    fn repeated_migration_backup_attempts_preserve_the_original_bytes() {
+        let path = std::env::temp_dir().join(format!(
+            "hashoverlay-migration-preserve-{}.toml",
+            std::process::id()
+        ));
+        let backup = path.with_extension("toml.v3.bak");
+        write_migration_backup(&path, 3, "original source").unwrap();
+        write_migration_backup(&path, 3, "later retry").unwrap();
+        assert_eq!(fs::read_to_string(&backup).unwrap(), "original source");
+        fs::remove_file(backup).unwrap();
+    }
+
+    #[test]
+    fn default_creation_is_idempotent_and_keeps_existing_bytes() {
+        let path = std::env::temp_dir().join(format!(
+            "hashoverlay-create-default-{}.toml",
+            std::process::id()
+        ));
+        OverlayConfig::save_default(&path).unwrap();
+        assert!(OverlayConfig::load(&path).is_ok());
+        fs::write(&path, "user-owned contents").unwrap();
+        OverlayConfig::save_default(&path).unwrap();
+        assert_eq!(fs::read_to_string(&path).unwrap(), "user-owned contents");
+        fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn failed_config_replacement_cleans_up_its_temporary_file() {
+        let root =
+            std::env::temp_dir().join(format!("hashoverlay-atomic-failure-{}", std::process::id()));
+        fs::create_dir_all(&root).unwrap();
+        let destination = root.join("existing-directory");
+        fs::create_dir_all(&destination).unwrap();
+        assert!(atomic_write(&destination, "new config".into()).is_err());
+        assert!(destination.is_dir());
+        assert_eq!(fs::read_dir(&root).unwrap().count(), 1);
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

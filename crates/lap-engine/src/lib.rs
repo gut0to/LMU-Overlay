@@ -5,6 +5,8 @@ use telemetry_engine::{LapHistoryEntry, TelemetrySnapshot};
 
 const NORMALIZED_REFERENCE_POINTS: usize = 2_001;
 const MAX_MINI_SECTORS: usize = 200;
+const MAX_CURRENT_LAP_POINTS: usize = 32_000;
+const MAX_CURRENT_LAP_EVENTS: usize = 256;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ReferenceMode {
@@ -61,6 +63,29 @@ impl Default for LapEngineConfig {
     }
 }
 
+impl LapEngineConfig {
+    fn normalized(mut self) -> Self {
+        self.mini_sectors = self.mini_sectors.clamp(1, MAX_MINI_SECTORS as u16);
+        self.brake_threshold = normalized_threshold(self.brake_threshold, 0.10);
+        self.throttle_threshold = normalized_threshold(self.throttle_threshold, 0.10);
+        self.event_match_tolerance_m = if self.event_match_tolerance_m.is_finite() {
+            self.event_match_tolerance_m.clamp(0.0, 10_000.0)
+        } else {
+            80.0
+        };
+        self.min_reference_points = self.min_reference_points.clamp(2, MAX_CURRENT_LAP_POINTS);
+        self
+    }
+}
+
+fn normalized_threshold(value: f64, fallback: f64) -> f64 {
+    if value.is_finite() {
+        value.clamp(0.0, 1.0)
+    } else {
+        fallback
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct ReferencePoint {
     pub progress: f64,
@@ -94,6 +119,26 @@ pub struct DrivingEvent {
 }
 
 impl ReferencePoint {
+    /// Whether this point contains finite telemetry within physical input ranges.
+    pub fn is_valid(&self) -> bool {
+        [
+            self.progress,
+            self.time_seconds,
+            self.throttle,
+            self.brake,
+            self.speed_kph,
+            self.steering,
+        ]
+        .iter()
+        .all(|value| value.is_finite())
+            && (0.0..=1.0).contains(&self.progress)
+            && self.time_seconds >= 0.0
+            && (0.0..=1.0).contains(&self.throttle)
+            && (0.0..=1.0).contains(&self.brake)
+            && self.speed_kph >= 0.0
+            && (-1.0..=1.0).contains(&self.steering)
+    }
+
     pub fn from_snapshot(snapshot: TelemetrySnapshot) -> Option<Self> {
         Some(Self {
             progress: snapshot.lap_progress?,
@@ -138,17 +183,22 @@ impl ReferenceLap {
             return None;
         }
 
-        points.retain(|point| {
-            point.progress.is_finite()
-                && point.time_seconds.is_finite()
-                && point.progress >= 0.0
-                && point.progress <= 1.0
-                && point.time_seconds >= 0.0
-        });
+        points.retain(ReferencePoint::is_valid);
         points.sort_by(|a, b| a.progress.total_cmp(&b.progress));
         points.dedup_by(|a, b| (a.progress - b.progress).abs() < f64::EPSILON);
 
-        if points.is_empty() {
+        if points.len() < 2
+            || points
+                .last()
+                .zip(points.first())
+                .is_none_or(|(last, first)| last.progress - first.progress < 0.90)
+            || points
+                .iter()
+                .any(|point| point.time_seconds > total_time_seconds)
+            || points
+                .windows(2)
+                .any(|pair| pair[0].time_seconds > pair[1].time_seconds)
+        {
             return None;
         }
 
@@ -166,6 +216,9 @@ impl ReferenceLap {
     }
 
     pub fn sample_at(&self, progress: f64) -> Option<ReferencePoint> {
+        if !progress.is_finite() || self.points.len() < 2 {
+            return None;
+        }
         let progress = progress.clamp(0.0, 1.0);
         let max_index = self.points.len().checked_sub(1)?;
         let scaled = progress * max_index as f64;
@@ -200,10 +253,14 @@ impl ReferenceLap {
         value: impl Fn(ReferencePoint) -> f64,
         threshold: f64,
     ) -> Option<f64> {
+        if !threshold.is_finite() {
+            return None;
+        }
         self.points.windows(2).find_map(|pair| {
             let before = value(pair[0]);
             let after = value(pair[1]);
-            if before >= threshold || after < threshold {
+            if !before.is_finite() || !after.is_finite() || before >= threshold || after < threshold
+            {
                 return None;
             }
 
@@ -344,6 +401,7 @@ pub struct LapEngine {
 
 impl LapEngine {
     pub fn new(config: LapEngineConfig) -> Self {
+        let config = config.normalized();
         Self {
             config,
             session_marker: None,
@@ -380,7 +438,7 @@ impl LapEngine {
     /// Existing points and history remain valid; subsequent samples use the
     /// new thresholds and reference mode.
     pub fn update_config(&mut self, config: LapEngineConfig) {
-        self.config = config;
+        self.config = config.normalized();
     }
 
     pub fn update(&mut self, snapshot: TelemetrySnapshot) -> LapAnalysis {
@@ -556,6 +614,13 @@ impl LapEngine {
                 .last()
                 .is_none_or(|last| point.progress > last.progress)
             {
+                if self.current_points.len() >= MAX_CURRENT_LAP_POINTS {
+                    self.current_points = self
+                        .current_points
+                        .drain(..)
+                        .step_by(2)
+                        .collect();
+                }
                 self.current_points.push(point);
             }
         }
@@ -618,6 +683,9 @@ impl LapEngine {
             gear: gear_number(snapshot.gear),
             input_value,
         };
+        if self.current_events.len() == MAX_CURRENT_LAP_EVENTS {
+            self.current_events.remove(0);
+        }
         self.current_events.push(event);
     }
 
@@ -962,6 +1030,71 @@ fn lerp(start: f64, end: f64, amount: f64) -> f64 {
 mod tests {
     use super::*;
     use lmu_telemetry::Gear;
+
+    #[test]
+    fn reference_endpoints_and_outside_queries_remain_consistent() {
+        let lap = reference_lap(100.0);
+        assert_eq!(lap.sample_at(-0.25).unwrap().time_seconds, 0.0);
+        assert_eq!(lap.sample_at(1.25).unwrap().time_seconds, 100.0);
+        assert_eq!(lap.sample_at(0.0).unwrap().progress, 0.0);
+        assert_eq!(lap.sample_at(1.0).unwrap().progress, 1.0);
+        assert_eq!(lap.sample_at(0.5).unwrap().time_seconds, 50.0);
+    }
+
+    #[test]
+    fn references_reject_backwards_times_and_samples_after_lap_completion() {
+        assert!(ReferenceLap::new(
+            100.0,
+            vec![point(0.0, 60.0, 0.0, 0.0), point(1.0, 50.0, 0.0, 0.0)]
+        )
+        .is_none());
+        assert!(ReferenceLap::new(
+            100.0,
+            vec![point(0.0, 0.0, 0.0, 0.0), point(1.0, 101.0, 0.0, 0.0)]
+        )
+        .is_none());
+    }
+
+    #[test]
+    fn reference_construction_excludes_nonfinite_pedal_and_speed_samples() {
+        let mut invalid = point(0.5, 50.0, 0.5, 0.0);
+        invalid.speed_kph = f64::NAN;
+        let lap = ReferenceLap::new(
+            100.0,
+            vec![
+                point(0.0, 0.0, 0.0, 0.0),
+                invalid,
+                point(1.0, 100.0, 1.0, 0.0),
+            ],
+        )
+        .unwrap();
+        assert!(lap.points.iter().all(ReferencePoint::is_valid));
+        assert!(ReferenceLap::new(100.0, vec![invalid]).is_none());
+    }
+
+    #[test]
+    fn threshold_crossings_reject_invalid_thresholds_and_input_values() {
+        let lap = reference_lap(100.0);
+        assert!(lap
+            .threshold_crossing_progress(|point| point.throttle, f64::NAN)
+            .is_none());
+        assert!(lap.threshold_crossing_progress(|_| f64::NAN, 0.5).is_none());
+        assert!(lap
+            .threshold_crossing_progress(|point| point.throttle, f64::INFINITY)
+            .is_none());
+        assert_eq!(
+            lap.threshold_crossing_progress(|point| point.throttle, 0.25),
+            Some(0.25)
+        );
+    }
+
+    #[test]
+    fn reference_sampling_rejects_nonfinite_progress() {
+        let lap = reference_lap(100.0);
+        for progress in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            assert!(lap.sample_at(progress).is_none());
+        }
+    }
 
     #[test]
     fn interpolates_reference_lap_by_progress() {
