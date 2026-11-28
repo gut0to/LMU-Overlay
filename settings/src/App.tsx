@@ -333,6 +333,17 @@ function App() {
     window.localStorage.setItem(workspaceStorageKey, JSON.stringify(workspace));
   }, [workspace]);
 
+  useEffect(() => {
+    if (!config || !hydratedConfig.current) return;
+    const onBeforeUnload = (event: BeforeUnloadEvent) => {
+      if (JSON.stringify(config) === lastSavedConfig.current) return;
+      event.preventDefault();
+      event.returnValue = "";
+    };
+    window.addEventListener("beforeunload", onBeforeUnload);
+    return () => window.removeEventListener("beforeunload", onBeforeUnload);
+  }, [config]);
+
   async function refreshOverlayStatus(): Promise<boolean> {
     try {
       const running = await invoke<boolean>("overlay_status");
