@@ -11,11 +11,13 @@ import {
   Play,
   Plus,
   RotateCcw,
+  Redo2,
   Save,
   SlidersHorizontal,
   Square,
   Timer,
   Trash2,
+  Undo2,
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type {
@@ -258,6 +260,11 @@ function App() {
   });
   const hydratedConfig = useRef(false);
   const lastSavedConfig = useRef("");
+  const historyPrevious = useRef("");
+  const undoStack = useRef<string[]>([]);
+  const redoStack = useRef<string[]>([]);
+  const applyingHistory = useRef(false);
+  const [historyVersion, setHistoryVersion] = useState(0);
   const saveSequence = useRef(0);
   const saveTimer = useRef<number | null>(null);
 
@@ -281,6 +288,17 @@ function App() {
   useEffect(() => {
     if (!config || !hydratedConfig.current) return;
     const serialized = JSON.stringify(config);
+    if (!historyPrevious.current) {
+      historyPrevious.current = serialized;
+    } else if (serialized !== historyPrevious.current) {
+      if (!applyingHistory.current) {
+        undoStack.current = [...undoStack.current.slice(-49), historyPrevious.current];
+        redoStack.current = [];
+      }
+      historyPrevious.current = serialized;
+      applyingHistory.current = false;
+      setHistoryVersion((version) => version + 1);
+    }
     if (serialized === lastSavedConfig.current) return;
     if (saveTimer.current !== null) window.clearTimeout(saveTimer.current);
     saveTimer.current = window.setTimeout(() => {
@@ -291,6 +309,22 @@ function App() {
       if (saveTimer.current !== null) window.clearTimeout(saveTimer.current);
     };
   }, [config]);
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (!(event.ctrlKey || event.metaKey) || event.altKey) return;
+      if (event.key.toLowerCase() === "z") {
+        event.preventDefault();
+        if (event.shiftKey) redoConfig();
+        else undoConfig();
+      } else if (event.key.toLowerCase() === "y") {
+        event.preventDefault();
+        redoConfig();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  });
 
   useEffect(() => {
     window.localStorage.setItem(workspaceStorageKey, JSON.stringify(workspace));
@@ -325,6 +359,10 @@ function App() {
       const normalized = normalizeUiConfig(response.config);
       setConfig(normalized);
       lastSavedConfig.current = JSON.stringify(normalized);
+      historyPrevious.current = JSON.stringify(normalized);
+      undoStack.current = [];
+      redoStack.current = [];
+      setHistoryVersion((version) => version + 1);
       hydratedConfig.current = true;
       setPath(response.path);
       setRevision(response.revision);
@@ -348,6 +386,10 @@ function App() {
       const normalized = normalizeUiConfig(response.config);
       setConfig(normalized);
       lastSavedConfig.current = JSON.stringify(normalized);
+      historyPrevious.current = JSON.stringify(normalized);
+      undoStack.current = [];
+      redoStack.current = [];
+      setHistoryVersion((version) => version + 1);
       setPath(response.path);
       setRevision(response.revision);
       setStatus(successStatus);
@@ -366,6 +408,27 @@ function App() {
 
   async function saveConfig(): Promise<boolean> {
     return config ? persistConfig(config) : false;
+  }
+
+  function applyHistorySnapshot(serialized: string) {
+    applyingHistory.current = true;
+    setConfig(JSON.parse(serialized) as OverlayConfig);
+  }
+
+  function undoConfig() {
+    const previous = undoStack.current.pop();
+    if (!config || !previous) return;
+    redoStack.current = [...redoStack.current, JSON.stringify(config)];
+    applyHistorySnapshot(previous);
+    setHistoryVersion((version) => version + 1);
+  }
+
+  function redoConfig() {
+    const next = redoStack.current.pop();
+    if (!config || !next) return;
+    undoStack.current = [...undoStack.current, JSON.stringify(config)];
+    applyHistorySnapshot(next);
+    setHistoryVersion((version) => version + 1);
   }
 
   async function loadDefaultConfig() {
@@ -403,6 +466,10 @@ function App() {
       const normalized = normalizeUiConfig(response.config);
       setConfig(normalized);
       lastSavedConfig.current = JSON.stringify(normalized);
+      historyPrevious.current = JSON.stringify(normalized);
+      undoStack.current = [];
+      redoStack.current = [];
+      setHistoryVersion((version) => version + 1);
       setPath(response.path);
       setRevision(response.revision);
       setStatus("Config imported");
@@ -748,6 +815,7 @@ function App() {
 
   const statusNeedsAttention = /could not|did not|failed|error|conflict|invalid/i.test(status);
   const hasPendingChanges = JSON.stringify(config) !== lastSavedConfig.current;
+  void historyVersion;
 
   return (
     <main className="shell">
@@ -771,6 +839,12 @@ function App() {
           </button>
           <button className="iconButton" title={hasPendingChanges ? "Reload config and discard pending changes" : "Reload config"} onClick={() => void loadConfig()}>
             <RotateCcw size={18} />
+          </button>
+          <button className="iconButton" title="Undo (Ctrl+Z)" onClick={undoConfig} disabled={undoStack.current.length === 0}>
+            <Undo2 size={18} />
+          </button>
+          <button className="iconButton" title="Redo (Ctrl+Y)" onClick={redoConfig} disabled={redoStack.current.length === 0}>
+            <Redo2 size={18} />
           </button>
           <button className="primaryButton" onClick={startOverlay} disabled={saving}>
             <Play size={18} />
