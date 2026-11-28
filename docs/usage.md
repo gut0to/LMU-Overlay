@@ -7,6 +7,15 @@
 3. Select **Practice**, **Qualifying** or **Race**, then open **Widgets** to choose what is visible.
 4. Use **Layout** to choose a surface, position its window on the screen map, then drag, resize, lock and snap widgets in the preview. Changes autosave after a short pause; the save indicator shows when they are persisted.
 5. Select **Start overlay** and wait for Settings to report **Overlay live**.
+
+### Editing safely
+
+The preview supports keyboard-first editing. Select a widget and use the arrow
+keys to nudge it; hold `Shift` for 10-pixel steps. Hold `Alt` with an arrow to
+resize it, and use `Ctrl+Z`, `Ctrl+Y` or `Ctrl+Shift+Z` for undo and redo.
+`Ctrl+S` saves immediately. Settings warns before closing while changes are
+still pending, and the editor keeps the last successfully saved configuration
+as a recovery point.
 6. Start Le Mans Ultimate and enter a session. The overlay reads LMU's built-in `LMU_Data` interface; no external telemetry plugin is required.
 
 The widget list and customization live in **HashOverlay Settings**, not inside LMU. LMU only provides the live data; use **Widgets**, **Layout** and **Appearance** in Settings, save, then start the overlay.
@@ -80,6 +89,11 @@ Use the Widget Browser to search by name or filter by category. A widget can be 
 ## Settings and Storage
 
 Settings are stored in `%APPDATA%\HashOverlay\hashoverlay.toml`. You normally never need to edit it. The app supports export, import, reset, live preview and hot reload while the overlay is running. If a save cannot be reloaded by the running host, Settings shows the reload error so you can correct it instead of assuming the new layout is live.
+
+If the configuration becomes unreadable, Settings preserves the damaged file
+as `hashoverlay.toml.invalid.bak` and restores the last known-good version. The
+Advanced page also exposes **Restore last good** when a manual rollback is
+needed.
 
 Personal-best reference laps are stored under `%APPDATA%\HashOverlay\laps` and keyed by track, track layout and car. Only valid non-pit laps can update a PB or coaching reference.
 

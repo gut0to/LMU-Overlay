@@ -1705,8 +1705,12 @@ mod windows_overlay {
                 .flag
                 .map_or_else(|| "FLAG --".to_string(), semantic_flag),
             "fuel" => match (
-                snapshot.fuel_current_liters.filter(|value| value.is_finite() && *value >= 0.0),
-                snapshot.fuel_capacity_liters.filter(|value| value.is_finite() && *value > 0.0),
+                snapshot
+                    .fuel_current_liters
+                    .filter(|value| value.is_finite() && *value >= 0.0),
+                snapshot
+                    .fuel_capacity_liters
+                    .filter(|value| value.is_finite() && *value > 0.0),
             ) {
                 (Some(fuel), Some(capacity)) if fuel <= capacity => {
                     format!(
@@ -2759,7 +2763,7 @@ mod windows_overlay {
             .filter(|value| value.is_finite() && *value >= 0.0)
             .map(|value| {
                 if config.units.pressure == "psi" {
-                value * 0.1450377377
+                    value * 0.1450377377
                 } else {
                     value
                 }
@@ -3814,37 +3818,38 @@ mod windows_overlay {
             .map(|(_, area)| area)
             .collect::<Vec<_>>();
         let layout = widget_layout_mut(config, widget);
-        let mut area = area_from_layout(layout);
+        let area = area_from_layout(layout);
 
+        let mut x_targets = Vec::with_capacity(others.len() * 4);
+        let mut y_targets = Vec::with_capacity(others.len() * 4);
         for other in others {
-            let x_targets = [
+            x_targets.extend([
                 other.x,
                 other.right(),
                 other.x - area.width,
                 other.right() - area.width,
-            ];
-            let y_targets = [
+            ]);
+            y_targets.extend([
                 other.y,
                 other.bottom(),
                 other.y - area.height,
                 other.bottom() - area.height,
-            ];
-            let nearest = |value: i32, targets: &[i32]| {
-                targets
-                    .iter()
-                    .copied()
-                    .min_by_key(|target| (target - value).abs())
-                    .unwrap_or(value)
-            };
-            let x_target = nearest(area.x, &x_targets);
-            let y_target = nearest(area.y, &y_targets);
-            if (x_target - area.x).abs() <= snap_distance {
-                layout.x = x_target;
-            }
-            if (y_target - area.y).abs() <= snap_distance {
-                layout.y = y_target;
-            }
-            area = area_from_layout(layout);
+            ]);
+        }
+        let nearest = |value: i32, targets: &[i32]| {
+            targets
+                .iter()
+                .copied()
+                .min_by_key(|target| (target - value).abs())
+                .unwrap_or(value)
+        };
+        let x_target = nearest(area.x, &x_targets);
+        let y_target = nearest(area.y, &y_targets);
+        if (x_target - area.x).abs() <= snap_distance {
+            layout.x = x_target;
+        }
+        if (y_target - area.y).abs() <= snap_distance {
+            layout.y = y_target;
         }
     }
 
@@ -4255,7 +4260,7 @@ mod windows_overlay {
     #[cfg(test)]
     mod tests {
         use super::*;
-        use crate::config::OverlayLayerConfig;
+        use crate::config::{OverlayLayerConfig, WidgetConfig};
         use telemetry_engine::{GamePhase, Gear, SessionKind};
         use windows_sys::Win32::UI::Input::KeyboardAndMouse::{MOD_ALT, MOD_CONTROL, MOD_SHIFT};
 
@@ -4304,6 +4309,28 @@ mod windows_overlay {
             snap_widget_to_edges(&mut layout, 450, 300, 0);
             assert_eq!(layout.x, 350);
             assert_eq!(layout.y, 260);
+        }
+
+        #[test]
+        fn widget_snapping_uses_the_closest_target_across_all_widgets() {
+            let mut config = OverlayConfig::default();
+            config.widgets = WidgetConfig {
+                inputs: true,
+                lap_timing: true,
+                ..WidgetConfig::default()
+            };
+            config.layout.snap_to_widgets = true;
+            config.layout.snap_distance = 10;
+            config.layout.telemetry.x = 100;
+            config.layout.telemetry.y = 100;
+            config.layout.inputs.x = 102;
+            config.layout.inputs.y = 300;
+            config.layout.lap_timing.x = 110;
+            config.layout.lap_timing.y = 500;
+
+            snap_widget_to_widgets(&mut config, WidgetId::Telemetry);
+
+            assert_eq!(config.layout.telemetry.x, 102);
         }
 
         #[test]

@@ -5,6 +5,7 @@ import {
   nudgeWidget,
   moveWidgetInStack,
   fitWindowToWidgets,
+  distributeWidgetLayouts,
 } from "../src/layout-tools.ts";
 
 export const window = { x: 0, y: 0, width: 800, height: 600 };
@@ -102,4 +103,27 @@ test("fit window accounts for scaled extents while preserving monitor position a
     fitWindowToWidgets(source, [{ ...widget, x: 9999 }]).width,
     1200,
   );
+});
+
+test("distribution spaces unlocked widgets across the visible span", () => {
+  const layouts = [
+    { ...widget, x: 10 },
+    { ...widget, x: 80 },
+    { ...widget, x: 300 },
+  ];
+  const distributed = distributeWidgetLayouts(window, layouts, "horizontal");
+  assert.equal(distributed[0].x, 10);
+  assert.equal(distributed[1].x, 155);
+  assert.equal(distributed[2].x, 300);
+});
+
+test("distribution preserves locked widgets and keeps the result finite", () => {
+  const layouts = [
+    { ...widget, x: 0 },
+    { ...widget, x: 790, locked: true },
+    { ...widget, x: 999 },
+  ];
+  const distributed = distributeWidgetLayouts(window, layouts, "horizontal");
+  assert.equal(distributed[1].x, 790);
+  assert.ok(Number.isFinite(distributed[2].x));
 });
