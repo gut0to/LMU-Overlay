@@ -4319,6 +4319,28 @@ mod windows_overlay {
         }
 
         #[test]
+        fn widget_snapping_uses_the_closest_target_across_all_widgets() {
+            let mut config = OverlayConfig::default();
+            config.widgets = WidgetConfig {
+                inputs: true,
+                lap_timing: true,
+                ..WidgetConfig::default()
+            };
+            config.layout.snap_to_widgets = true;
+            config.layout.snap_distance = 10;
+            config.layout.telemetry.x = 100;
+            config.layout.telemetry.y = 100;
+            config.layout.inputs.x = 102;
+            config.layout.inputs.y = 300;
+            config.layout.lap_timing.x = 110;
+            config.layout.lap_timing.y = 500;
+
+            snap_widget_to_widgets(&mut config, WidgetId::Telemetry);
+
+            assert_eq!(config.layout.telemetry.x, 102);
+        }
+
+        #[test]
         fn constrains_scaled_widget_position_to_window_bounds() {
             let mut config = OverlayConfig::default();
             config.window.width = 420;
