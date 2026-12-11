@@ -1,29 +1,27 @@
-@import url("https://fonts.googleapis.com/css2?family=Barlow+Condensed:ital,wght@0,500;0,600;0,700;1,600&family=Manrope:wght@400;500;600;700&display=swap");
-
 :root {
-  color: #f4f0e8;
-  background: #141412;
-  font-family: "Manrope", "Segoe UI Variable", sans-serif;
+  color: #eeefed;
+  background: #141516;
+  font-family: "Segoe UI Variable", "Segoe UI", sans-serif;
   font-synthesis: none;
   text-rendering: geometricPrecision;
-  --void: #141412;
-  --rail: #1a1a17;
-  --surface: #23221e;
-  --surface-raised: #2c2a25;
-  --field: #191a17;
-  --ink: #f4f0e8;
-  --muted: #b8b1a4;
-  --line: #48463e;
-  --line-bright: #716d60;
-  --green: #79d998;
-  --green-deep: #36734d;
+  --void: #141516;
+  --rail: #191b1c;
+  --surface: #202223;
+  --surface-raised: #292c2d;
+  --field: #191b1c;
+  --ink: #eeefed;
+  --muted: #b1b5b3;
+  --line: #414546;
+  --line-bright: #626867;
+  --green: #83c99c;
+  --green-deep: #47785a;
   --green-wash: #d5f4dc;
-  --blue: #75cad0;
-  --blue-deep: #3d8e95;
-  --violet: #c9a2f4;
-  --amber: #f0ac64;
+  --blue: #c8cecb;
+  --blue-deep: #656e6a;
+  --violet: #efbd72;
+  --amber: #efbd72;
   --danger: #f1796f;
-  --display: "Barlow Condensed", "Arial Narrow", sans-serif;
+  --display: "Segoe UI Variable", "Segoe UI", sans-serif;
   --space-1: 4px;
   --space-2: 8px;
   --space-3: 12px;
@@ -48,18 +46,6 @@ body {
   min-width: 760px;
   min-height: 100vh;
   margin: 0;
-}
-body::before {
-  position: fixed;
-  z-index: -1;
-  inset: 0;
-  content: "";
-  background: linear-gradient(
-    180deg,
-    rgba(201, 162, 244, 0.055),
-    transparent 36%
-  );
-  pointer-events: none;
 }
 button,
 input,
@@ -223,7 +209,6 @@ h1 span {
 }
 .statusPill.live .statusDot {
   background: var(--green);
-  box-shadow: 0 0 12px rgba(109, 241, 139, 0.85);
 }
 .statusPill.error .statusDot {
   background: var(--danger);
@@ -369,7 +354,7 @@ h1 span {
 .sceneChoices button.selected,
 .layerChoices button.selected {
   border-color: var(--violet);
-  background: rgba(195, 166, 255, 0.14);
+  background: rgba(239, 189, 114, 0.14);
   color: var(--violet);
 }
 .sceneChoices button.customScene,
@@ -482,12 +467,12 @@ h1 span {
     border-color 150ms ease;
 }
 .tabs button:hover {
-  background: rgba(201, 162, 244, 0.08);
+  background: rgba(239, 189, 114, 0.08);
   color: var(--ink);
 }
 .tabs .selected {
   border-left-color: var(--violet);
-  background: rgba(201, 162, 244, 0.13);
+  background: rgba(239, 189, 114, 0.13);
   color: var(--violet);
 }
 .grid {
@@ -630,7 +615,7 @@ h1 span {
 }
 .segmented .selected {
   border-color: var(--blue);
-  background: rgba(117, 202, 208, 0.14);
+  background: rgba(177, 185, 180, 0.14);
   color: var(--blue);
 }
 .fields > .segmented + .field,
@@ -720,7 +705,7 @@ h1 span {
 }
 .secondaryButton.active {
   border-color: var(--violet);
-  background: rgba(201, 162, 244, 0.14);
+  background: rgba(239, 189, 114, 0.14);
   color: var(--violet);
 }
 .saveState {
@@ -811,7 +796,7 @@ h1 span {
 .workspacePresets button:hover,
 .workspacePresets button.selected {
   border-color: var(--blue);
-  background: rgba(117, 202, 208, 0.14);
+  background: rgba(177, 185, 180, 0.14);
   color: var(--blue);
 }
 .customWorkspace {
@@ -864,8 +849,8 @@ h1 span {
   border: 1px solid var(--blue-deep);
   border-radius: 5px;
   background:
-    linear-gradient(rgba(117, 202, 208, 0.08) 1px, transparent 1px),
-    linear-gradient(90deg, rgba(117, 202, 208, 0.08) 1px, transparent 1px),
+    linear-gradient(rgba(177, 185, 180, 0.08) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(177, 185, 180, 0.08) 1px, transparent 1px),
     #111820;
   background-size: 10% 10%;
   touch-action: none;
@@ -892,8 +877,8 @@ h1 span {
 }
 .surfaceMapItem.selected {
   border: 2px solid var(--violet);
-  background: rgba(201, 162, 244, 0.28);
-  box-shadow: 0 0 0 3px rgba(201, 162, 244, 0.16);
+  background: rgba(239, 189, 114, 0.28);
+  box-shadow: 0 0 0 3px rgba(239, 189, 114, 0.16);
 }
 .surfaceMapItem.disabled {
   border-style: dashed;
@@ -924,7 +909,7 @@ h1 span {
   padding: 8px 10px;
   border: 1px solid var(--violet);
   border-radius: 6px;
-  background: rgba(195, 166, 255, 0.08);
+  background: rgba(239, 189, 114, 0.08);
   color: var(--muted);
   font-size: 11px;
 }
@@ -948,7 +933,7 @@ h1 span {
   padding: var(--space-3);
   border: 1px solid var(--line);
   border-radius: 6px;
-  background: rgba(117, 202, 208, 0.06);
+  background: rgba(177, 185, 180, 0.06);
 }
 .windowPositionFields .field {
   grid-template-columns: 1fr;
@@ -969,7 +954,7 @@ h1 span {
   min-height: 0;
   overflow: hidden;
   padding: 0;
-  border: 1px solid rgba(117, 202, 208, 0.62);
+  border: 1px solid rgba(177, 185, 180, 0.62);
   border-radius: 6px;
   background: rgba(15, 23, 33, 0.9);
   cursor: grab;
@@ -987,7 +972,7 @@ h1 span {
 }
 .previewWidget.selected {
   border: 2px solid var(--violet) !important;
-  background: rgba(195, 166, 255, 0.17);
+  background: rgba(239, 189, 114, 0.17);
 }
 .previewWidget span {
   max-width: 100%;
@@ -1333,17 +1318,6 @@ h1 span {
     touch-action: none;
   }
 }
-@media (prefers-reduced-motion: no-preference) {
-  .statusPill.live .statusDot {
-    animation: telemetry-pulse 1.7s ease-in-out infinite;
-  }
-  @keyframes telemetry-pulse {
-    50% {
-      transform: scale(1.35);
-      box-shadow: 0 0 18px rgba(109, 241, 139, 1);
-    }
-  }
-}
 
 :root { color-scheme: dark; }
 
@@ -1459,3 +1433,65 @@ input:disabled, textarea:disabled { opacity: 0.55; cursor: not-allowed; }
 .conflictPaths { display: grid; gap: 10px; padding-left: 16px; max-height: 240px; overflow: auto; }
 .conflictPaths li { display: grid; gap: 4px; overflow-wrap: anywhere; font-size: 12px; }
 .conflictPaths strong { color: var(--amber); }
+
+/* A quiet instrument-panel hierarchy keeps the layout and data in focus. */
+::selection { background: #efbd72; color: #171819; }
+.brandMark {
+  width: 48px;
+  height: 48px;
+  padding: 6px;
+  border-color: var(--line-bright);
+  color: var(--ink);
+  font-size: 18px;
+  font-weight: 600;
+  letter-spacing: 0;
+  line-height: 1;
+}
+.brandMark span:last-child { font-size: 10px; letter-spacing: 0; }
+h1 { font-size: 24px; font-weight: 600; letter-spacing: 0; line-height: 1.2; text-transform: none; }
+h1 span { color: var(--muted); }
+.sceneHeading strong, .controlLead strong, .stripMetric strong, .panel h2 {
+  font-family: inherit;
+  letter-spacing: 0;
+  line-height: 1.3;
+  text-transform: none;
+}
+.sceneHeading strong { font-size: 14px; font-weight: 600; }
+.controlLead strong, .stripMetric strong { font-size: 16px; font-variant-numeric: tabular-nums; }
+.panel h2 { margin-bottom: 16px; font-size: 18px; font-weight: 600; }
+.panel h2 svg { width: 18px; height: 18px; color: var(--muted); stroke-width: 1.5; }
+.stripLabel, .statusPill, .layerChoices button small, .tabs button {
+  font-family: inherit;
+  letter-spacing: 0;
+  text-transform: none;
+}
+.stripLabel { color: var(--muted); font-size: 12px; }
+.tabs button { min-height: 36px; font-size: 14px; font-weight: 500; }
+.tabs button:hover { background: var(--surface); }
+.tabs .selected, .sceneChoices button.selected, .layerChoices button.selected {
+  background: var(--surface-raised);
+  color: var(--ink);
+}
+.tabs .selected { border-left-color: var(--amber); }
+.sceneChoices button.selected, .layerChoices button.selected { border-color: var(--line-bright); }
+.iconButton, .primaryButton, .dangerButton, .secondaryButton {
+  min-height: 36px;
+  border-radius: 6px;
+  font-weight: 600;
+  letter-spacing: 0;
+}
+.iconButton:hover, .secondaryButton:hover, .primaryButton:hover, .dangerButton:hover { transform: none; }
+.primaryButton { background: var(--ink); border-color: var(--ink); color: var(--void); }
+.primaryButton:hover { background: #d6dbd8; }
+.dangerButton { border-color: var(--line); }
+.surfaceMap {
+  border-color: var(--line);
+  background-color: #1b1d1e;
+  background-image: linear-gradient(#303435 1px, transparent 1px), linear-gradient(90deg, #303435 1px, transparent 1px);
+}
+.surfaceMapItem { border-color: var(--line-bright); background: rgba(220, 224, 220, 0.12); }
+.surfaceMapItem.selected { border-color: var(--amber); background: rgba(239, 189, 114, 0.18); box-shadow: none; }
+.surfaceMapSelection, .windowPositionFields { border-color: var(--line); background: var(--surface); }
+.surfaceMapSelection strong { letter-spacing: 0; }
+.preview { box-shadow: none; }
+.previewWidget.selected { box-shadow: none; }

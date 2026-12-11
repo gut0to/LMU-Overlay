@@ -2,11 +2,12 @@
 
 ## Install and Drive
 
-1. Download the Windows release ZIP and extract it anywhere you can write to.
-2. Open `HashOverlay Settings.exe`.
+1. Download and run the Windows Settings installer from the releases page. The separate overlay ZIP contains the standalone host, not the Settings application.
+2. Open **HashOverlay Settings** from the Start menu.
 3. Select **Practice**, **Qualifying** or **Race**, then open **Widgets** to choose what is visible.
 4. Use **Layout** to choose a surface, position its window on the screen map, then drag, resize, lock and snap widgets in the preview. Changes autosave after a short pause; the save indicator shows when they are persisted.
 5. Select **Start overlay** and wait for Settings to report **Overlay live**.
+6. Start Le Mans Ultimate and enter a session. The overlay reads LMU's built-in `LMU_Data` interface; no external telemetry plugin is required.
 
 ### Editing safely
 
@@ -16,8 +17,6 @@ resize it, and use `Ctrl+Z`, `Ctrl+Y` or `Ctrl+Shift+Z` for undo and redo.
 `Ctrl+S` saves immediately. Settings warns before closing while changes are
 still pending, and the editor keeps the last successfully saved configuration
 as a recovery point.
-6. Start Le Mans Ultimate and enter a session. The overlay reads LMU's built-in `LMU_Data` interface; no external telemetry plugin is required.
-
 The widget list and customization live in **HashOverlay Settings**, not inside LMU. LMU only provides the live data; use **Widgets**, **Layout** and **Appearance** in Settings, save, then start the overlay.
 
 Settings only reports **Overlay live** after the overlay window and its local

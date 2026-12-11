@@ -1052,6 +1052,15 @@ mod tests {
     }
 
     #[test]
+    fn reference_construction_rejects_partial_laps() {
+        assert!(ReferenceLap::new(
+            100.0,
+            vec![point(0.1, 10.0, 0.0, 0.0), point(0.9, 90.0, 0.0, 0.0)]
+        )
+        .is_none());
+    }
+
+    #[test]
     fn reference_construction_excludes_nonfinite_pedal_and_speed_samples() {
         let mut invalid = point(0.5, 50.0, 0.5, 0.0);
         invalid.speed_kph = f64::NAN;
@@ -1119,7 +1128,7 @@ mod tests {
             ..LapEngineConfig::default()
         });
 
-        engine.update(snapshot(1, 0.1, 10.0, 0.0, 0.0));
+        engine.update(snapshot(1, 0.0, 0.0, 0.0, 0.0));
         engine.update(snapshot(1, 0.9, 90.0, 0.0, 0.0));
         engine.update(snapshot(2, 0.1, 8.0, 0.0, 0.0));
 
@@ -1144,7 +1153,12 @@ mod tests {
     fn reports_brake_point_difference_in_meters() {
         let reference = ReferenceLap::new(
             100.0,
-            vec![point(0.40, 40.0, 0.0, 0.0), point(0.50, 50.0, 0.0, 0.2)],
+            vec![
+                point(0.0, 0.0, 0.0, 0.0),
+                point(0.40, 40.0, 0.0, 0.0),
+                point(0.50, 50.0, 0.0, 0.2),
+                point(1.0, 100.0, 0.0, 0.0),
+            ],
         )
         .unwrap();
         let mut engine = LapEngine::new(LapEngineConfig {
@@ -1248,7 +1262,7 @@ mod tests {
             ..LapEngineConfig::default()
         });
 
-        engine.update(snapshot(3, 0.1, 10.0, 0.0, 0.0));
+        engine.update(snapshot(3, 0.0, 0.0, 0.0, 0.0));
         engine.update(snapshot(3, 0.9, 90.0, 0.0, 0.0));
         engine.update(snapshot(4, 0.1, 8.0, 0.0, 0.0));
         assert!(engine.session_best().is_some());
@@ -1283,9 +1297,9 @@ mod tests {
             ..LapEngineConfig::default()
         });
 
-        engine.update(snapshot(1, 0.1, 10.0, 0.0, 0.0));
+        engine.update(snapshot(1, 0.0, 0.0, 0.0, 0.0));
         engine.update(snapshot(1, 0.9, 90.0, 0.0, 0.0));
-        engine.update(snapshot(2, 0.1, 9.0, 0.0, 0.0));
+        engine.update(snapshot(2, 0.0, 0.0, 0.0, 0.0));
         engine.update(snapshot(2, 0.9, 95.0, 0.0, 0.0));
         let analysis = engine.update(snapshot(3, 0.5, 50.0, 0.0, 0.0));
 
@@ -1321,6 +1335,7 @@ mod tests {
         let reference = ReferenceLap::new(
             100.0,
             vec![
+                point(0.0, 0.0, 0.0, 0.0),
                 point(0.18, 18.0, 0.0, 0.0),
                 point(0.20, 20.0, 0.0, 0.2),
                 point(0.22, 22.0, 0.0, 0.0),
@@ -1330,6 +1345,7 @@ mod tests {
                 point(0.71, 71.0, 0.0, 0.0),
                 point(0.73, 73.0, 0.0, 0.2),
                 point(0.75, 75.0, 0.0, 0.0),
+                point(1.0, 100.0, 0.0, 0.0),
             ],
         )
         .unwrap();
@@ -1350,7 +1366,12 @@ mod tests {
     fn ignores_reference_events_outside_corner_tolerance() {
         let reference = ReferenceLap::new(
             100.0,
-            vec![point(0.18, 18.0, 0.0, 0.0), point(0.20, 20.0, 0.0, 0.2)],
+            vec![
+                point(0.0, 0.0, 0.0, 0.0),
+                point(0.18, 18.0, 0.0, 0.0),
+                point(0.20, 20.0, 0.0, 0.2),
+                point(1.0, 100.0, 0.0, 0.0),
+            ],
         )
         .unwrap();
         let mut engine = LapEngine::new(LapEngineConfig {

@@ -1016,7 +1016,7 @@ function App() {
     <main className="shell" aria-busy={replacingConfig} ref={(element) => { if (element) element.inert = replacingConfig; }}>
       <header className="topbar">
         <div className="brandBlock">
-          <div className="brandMark" aria-hidden="true"><span>HO</span><span>01</span></div>
+          <div className="brandMark" aria-hidden="true"><span>HO</span><span>LMU</span></div>
           <div>
             <h1>HashOverlay <span>/ settings</span></h1>
             <p>{path}</p>
@@ -1072,7 +1072,7 @@ function App() {
 
       <section className="sceneBar">
         <div className="sceneHeading">
-          <strong>Load a cockpit setup.</strong>
+          <strong>Setup</strong>
         </div>
         <div className="sceneChoices">
           {presetNames.map((name) => (
@@ -1096,7 +1096,7 @@ function App() {
 
       <section className="layersBar">
         <div className="sceneHeading">
-          <strong>Choose the surface under control.</strong>
+          <strong>Overlay surfaces</strong>
         </div>
         <div className="layerChoices">
           {config.overlays.map((overlay) => (
@@ -1130,7 +1130,7 @@ function App() {
 
       <section className="controlStrip" aria-label="Active overlay summary">
         <div className="controlLead">
-          <span className="stripLabel">Armed surface</span>
+          <span className="stripLabel">Selected surface</span>
           <strong>{activeOverlay?.name ?? "Main overlay"}</strong>
         </div>
         <div className="stripMetric">
@@ -1142,10 +1142,10 @@ function App() {
           <strong>{(activeOverlayConfig ?? config).window.width} × {(activeOverlayConfig ?? config).window.height}</strong>
         </div>
         <div className="stripMetric">
-          <span className="stripLabel">Deployment</span>
-          <strong className={activeOverlay?.enabled ? "valueLive" : "valueMuted"}>{activeOverlay?.enabled ? "Armed" : "Standby"}</strong>
+          <span className="stripLabel">Enabled</span>
+          <strong className={activeOverlay?.enabled ? "valueLive" : "valueMuted"}>{activeOverlay?.enabled ? "Yes" : "No"}</strong>
         </div>
-        <p className="stripHint">Pick a surface, then set its layout and live data modules.</p>
+        <p className="stripHint">Select a surface to adjust its layout and widgets.</p>
       </section>
 
       <nav className="tabs" aria-label="Settings pages">
@@ -1158,7 +1158,7 @@ function App() {
 
       <fieldset className="grid settingsFields" disabled={replacingConfig || backupBusy} aria-label="Overlay configuration">
         {showPanel(activePage, "Dashboard", "Layout") && <section className="layoutStudio">
-          <Section icon={<Activity />} title="Live Preview">
+          <Section icon={<Activity />} title="Layout preview">
             <p className="previewHint">Select a surface on the screen map, drag its window to place it, then arrange its widgets below.</p>
             <DisplayWorkspacePicker onFitSelected={() => {
               setConfig((current) => current ? { ...current, overlays: current.overlays.map((overlay) => overlay.id === activeOverlayId ? { ...overlay, window: fitWindowToWorkspace(overlay.window, workspace) } : overlay) } : current);

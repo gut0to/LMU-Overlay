@@ -1613,24 +1613,54 @@ mod windows_overlay {
                 hdc,
                 area.x + scale_px(config, 10),
                 area.y + scale_px(config, 6),
-                colors.primary_text,
-                "HashOverlay LMU",
+                colors.secondary_text,
+                "Driving",
             );
         }
         if config.widgets.speed_gear_rpm {
-            draw_text(
-                hdc,
-                area.x + scale_px(config, 10),
-                area.y + scale_px(config, 26),
-                colors.primary_text,
-                &format!(
-                    "{:.0} {}   gear {}   {:.0} rpm",
-                    display_speed(snapshot.speed_kph, config),
-                    speed_unit_label(config),
-                    snapshot.gear,
-                    snapshot.rpm
-                ),
-            );
+            let x = area.x + scale_px(config, 10);
+            let y = area.y + scale_px(config, if config.widgets.title { 26 } else { 6 });
+            if area.width >= scale_px(config, 330) {
+                draw_text(
+                    hdc,
+                    x,
+                    y,
+                    colors.primary_text,
+                    &format!("Gear {}", snapshot.gear),
+                );
+                draw_text(
+                    hdc,
+                    area.x + area.width / 3,
+                    y,
+                    colors.primary_text,
+                    &format!(
+                        "{:.0} {}",
+                        display_speed(snapshot.speed_kph, config),
+                        speed_unit_label(config)
+                    ),
+                );
+                draw_text(
+                    hdc,
+                    area.x + area.width * 2 / 3,
+                    y,
+                    colors.primary_text,
+                    &format!("{:.0} rpm", snapshot.rpm),
+                );
+            } else {
+                draw_text(
+                    hdc,
+                    x,
+                    y,
+                    colors.primary_text,
+                    &format!(
+                        "{}  {:.0} {}  {:.0} rpm",
+                        snapshot.gear,
+                        display_speed(snapshot.speed_kph, config),
+                        speed_unit_label(config),
+                        snapshot.rpm
+                    ),
+                );
+            }
         }
     }
 
@@ -4260,7 +4290,7 @@ mod windows_overlay {
     #[cfg(test)]
     mod tests {
         use super::*;
-        use crate::config::{OverlayLayerConfig, WidgetConfig};
+        use crate::config::OverlayLayerConfig;
         use telemetry_engine::{GamePhase, Gear, SessionKind};
         use windows_sys::Win32::UI::Input::KeyboardAndMouse::{MOD_ALT, MOD_CONTROL, MOD_SHIFT};
 
@@ -4314,11 +4344,6 @@ mod windows_overlay {
         #[test]
         fn widget_snapping_uses_the_closest_target_across_all_widgets() {
             let mut config = OverlayConfig::default();
-            config.widgets = WidgetConfig {
-                inputs: true,
-                lap_timing: true,
-                ..WidgetConfig::default()
-            };
             config.layout.snap_to_widgets = true;
             config.layout.snap_distance = 10;
             config.layout.telemetry.x = 100;
