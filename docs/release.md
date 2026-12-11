@@ -21,5 +21,6 @@ npm or an editor.
 
 Pushing a version tag starts the Windows release workflow. It publishes
 `HashOverlay-overlay-x64.zip` and `HashOverlay-Setup-x64.exe` on GitHub
-Releases. Do not retag an existing release; publish a patch version for a
+Releases, along with `SHA256SUMS.txt`. Verify the hashes before distribution.
+Do not retag an existing release; publish a patch version for a
 corrected package instead.
