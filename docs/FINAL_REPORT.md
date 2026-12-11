@@ -22,6 +22,14 @@ checksum manifest and gives CI read-only repository permission.
 ## Verification and artifacts
 
 See [TESTING.md](TESTING.md) for the commands, results and manual scenarios.
+The local standalone candidate is `dist/HashOverlay-overlay-candidate-x64.zip`;
+the local installers are `settings/src-tauri/target/release/bundle/nsis/HashOverlay Settings_1.0.5_x64-setup.exe`
+and `settings/src-tauri/target/release/bundle/msi/HashOverlay Settings_1.0.5_x64_en-US.msi`.
+Their SHA-256 hashes are recorded in `dist/SHA256SUMS-candidate.txt`. These
+generated files are not checked into the repository and retain the existing
+1.0.5 manifest version, so they must not be confused with a new release. The
+ZIP contains the host, not Settings. It was inspected as an archive; neither
+installer was installed on a clean machine.
 The checksum workflow is configured but has not been validated by a release
 run. No installation in a clean environment, real game session, monitor/DPI
 review or performance comparison has been completed.

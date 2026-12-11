@@ -14,6 +14,7 @@ validate the game interface or the appearance of real driving data.
 | `cargo clippy --manifest-path settings/src-tauri/Cargo.toml --all-targets -- -D warnings` | PASS | Native Settings strict check. |
 | `cd settings; npm test` | PASS | 92 frontend tests after interface changes. |
 | `cd settings; npm run build` | PASS | TypeScript and production frontend build. |
+| `cd settings; npm run tauri build` | PASS | NSIS and MSI packages generated after rebuilding the host and frontend; clean installation not tested. |
 | `cd settings; npm audit --audit-level=moderate` | PASS | Registry returned zero vulnerabilities. |
 
 ## Manual acceptance
